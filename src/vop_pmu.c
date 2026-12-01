@@ -69,7 +69,7 @@ int vop_pmu_power_on(const struct vop_pmu_io *io,struct vop_pmu_result *r)
     (rc=read_reg(io,r,ACK,&ack))||(rc=read_reg(io,r,IDLE,&idle)))return rc;
  if(repair&RS){r->already_on=1;return final_check(io,r);}
  /* Only accept a stable powered-off, fully idle domain. Reject partial states. */
- if(!(pwr&PD)||(req&BUS)!=BUS||(ack&BUS)!=BUS||(idle&BUS)!=BUS)return -4;
+ if(!(pwr&PD)||((req&BUS)!=0&&(req&BUS)!=BUS)||(ack&BUS)!=BUS||(idle&BUS)!=BUS)return -4;
  r->step=VOP_PMU_REQUEST;
  if((rc=write_reg(io,r,PWR,PD<<16)))return rc;
  if(!(mem&MS)){
