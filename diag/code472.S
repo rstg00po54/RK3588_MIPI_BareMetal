@@ -392,6 +392,67 @@ phy_pll_test:
     tbnz w0, #0, probe_refuse
     subs w26, w26, #1
     b.ne 30b
+#ifdef MIPI_HOST_TEST
+    /* Vendor host pre-enable order: reset/configure before PHY power. */
+    adr x0, host_cfg_msg
+    bl puts
+    ldr w17, =0xfde20000
+    ldr w25, =0xfd7c0ad4
+    ldr w0, =0x00100010
+    str w0, [x25]
+    dsb sy
+    ldr w1, [x25]
+    tbz w1, #4, host_pre_fail
+    mov x0, #500
+    bl host_delay
+    cbnz w0, host_pre_fail
+    ldr w0, =0x00100000
+    str w0, [x25]
+    dsb sy
+    ldr w1, [x25]
+    tbnz w1, #4, host_pre_fail
+    str wzr, [x17, #0x10]
+    dsb sy
+    mov x0, #100
+    bl host_delay
+    cbnz w0, host_pre_fail
+    mov w0, #7
+    str w0, [x17, #0x10]
+    str wzr, [x17, #0x0c]
+    mov w0, #1
+    str w0, [x17, #0x24]
+    mov w0, #0x130
+    str w0, [x17, #0x100]
+    mov w0, #0x301
+    str w0, [x17, #0x104]
+    ldr w0, =0x1d3aa
+    str w0, [x17, #0x134]
+    ldr w0, =0x9b27
+    str w0, [x17, #0x13c]
+    ldr w0, =0xc5330
+    str w0, [x17, #0x10c]
+    ldr w0, =0xa99a1
+    str w0, [x17, #0x114]
+    mov w0, #2
+    str w0, [x17, #0x200]
+    str wzr, [x17, #0x204]
+    str wzr, [x17, #0x404]
+    str wzr, [x17, #0x414]
+    str wzr, [x17, #0x424]
+    str wzr, [x17, #0x434]
+    str wzr, [x17, #0x444]
+    str wzr, [x17, #0x454]
+    str wzr, [x17, #0x464]
+    dsb sy
+    ldr w1, [x17, #0x100]
+    cmp w1, #0x130
+    b.ne host_pre_fail
+    ldr w1, [x17, #0x104]
+    cmp w1, #0x301
+    b.ne host_pre_fail
+    adr x0, host_cfg_ok
+    bl puts
+#endif
     /* Assert PHY0 master reset (SRST_M_MIPI_DCPHY0, ID 786499). */
     adr x0, pll_reset
     bl puts
@@ -582,7 +643,11 @@ lane_check_loop:
     cbnz w0, lane_fail
     adr x0, lane_ok_msg
     bl puts
+#ifdef MIPI_HOST_TEST
+    b host_start
+#else
     b lane_cleanup
+#endif
 lane_fail:
     mov w16, w1
     adr x0, lane_fail_msg
@@ -631,6 +696,125 @@ lane_cleanup_fail:
     bl puts
     b pll_disable
 lane_cleanup_bad: .asciz "[PHY-LANE] CLEANUP verification FAILED; power cycle required\r\n"
+#ifdef MIPI_HOST_TEST
+/* x0 divisor of confirmed 10ms ticks; preserve x25 and x27. */
+host_delay:
+    udiv x4, x27, x0
+    cbz x4, host_delay_fail
+    isb
+    mrs x3, cntpct_el0
+    mov w5, #0x100000
+host_delay_loop:
+    isb
+    mrs x2, cntpct_el0
+    sub x2, x2, x3
+    cmp x2, x4
+    b.hs host_delay_ok
+    subs w5, w5, #1
+    b.ne host_delay_loop
+host_delay_fail:
+    mov w0, #1
+    ret
+host_delay_ok:
+    mov w0, #0
+    ret
+host_pre_fail:
+    adr x0, host_pre_bad
+    bl puts
+    /* APB may be held in reset; avoid host access on preflight failure. */
+    b pmu_after
+host_start:
+    adr x0, host_start_msg
+    bl puts
+    mov w0, #1
+    str w0, [x17, #0xc]
+    dsb sy
+    ldr w1, [x17, #0xc]
+    tbz w1, #0, host_fail
+    mov w0, #2
+    str w0, [x17, #0x18]
+    dsb sy
+    add x25, x17, #0x1c
+    mov w26, #7
+    mov w28, #2
+    lsl x27, x27, #1
+    bl pmu_poll
+    lsr x27, x27, #1
+    cbnz w0, host_fail
+    add x25, x17, #0x20
+    mov w26, #0x30000
+    mov w28, #0
+    bl pmu_poll
+    cbnz w0, host_fail
+    adr x0, host_ok_msg
+    bl puts
+    b host_stop
+host_fail:
+    mov w16, w1
+    adr x0, host_fail_msg
+    bl puts
+    mov x0, x25
+    mov w1, #8
+    bl hex
+    adr x0, equals
+    bl puts
+    mov w0, w16
+    mov w1, #8
+    bl hex
+    adr x0, newline
+    bl puts
+host_stop:
+    /* Capture status, no FIFO reads or writes. Host power off before PHY. */
+    adr x0, host_status_msg
+    bl puts
+    adr x20, host_regs
+    adr x21, host_regs_end
+host_dump_loop:
+    cmp x20, x21
+    b.hs host_power_off
+    ldr w22, [x20], #4
+    mov x0, x22
+    mov w1, #8
+    bl hex
+    adr x0, equals
+    bl puts
+    ldr w0, [x22]
+    mov w1, #8
+    bl hex
+    adr x0, newline
+    bl puts
+    b host_dump_loop
+host_power_off:
+    str wzr, [x17, #0xc]
+    dsb sy
+    ldr w1, [x17, #0xc]
+    tbnz w1, #0, host_off_fail
+    str wzr, [x17, #0x10]
+    dsb sy
+    adr x0, host_off_msg
+    bl puts
+    b lane_cleanup
+host_off_fail:
+    adr x0, host_off_bad
+    bl puts
+    b lane_cleanup
+host_cfg_msg: .asciz "[DSI-HOST] reset and manual config; SYS99MHz, IPI nominal32.844MHz\r\n"
+host_cfg_ok: .asciz "[DSI-HOST] PHY mode/clock readback PASS\r\n"
+host_start_msg: .asciz "[DSI-HOST] power up and request COMMAND_MODE\r\n"
+host_ok_msg: .asciz "[DSI-HOST] COMMAND_MODE PASS; CRI idle\r\n"
+host_pre_bad: .asciz "[DSI-HOST] PREPARE FAILED; power cycle\r\n"
+host_fail_msg: .asciz "[DSI-HOST] MODE/CRI TIMEOUT "
+host_status_msg: .asciz "[DSI-HOST] status before shutdown\r\n"
+host_off_msg: .asciz "[DSI-HOST] powered off; no packet sent\r\n"
+host_off_bad: .asciz "[DSI-HOST] POWER OFF readback FAILED\r\n"
+.balign 4
+host_regs:
+    .word 0xfde2000c,0xfde20010,0xfde20018,0xfde2001c,0xfde20020
+    .word 0xfde20024,0xfde20100,0xfde20104,0xfde2010c,0xfde20114
+    .word 0xfde20134,0xfde2013c,0xfde20200,0xfde20204
+    .word 0xfde20014,0xfde20400,0xfde20410,0xfde20420,0xfde20440,0xfde20460
+host_regs_end:
+#endif
 lane_cfg_msg: .asciz "[PHY-LANE] configure vendor 960Mbps timing\r\n"
 lane_enable_msg: .asciz "[PHY-LANE] enable clock + 4 data lanes, release master reset\r\n"
 lane_check_msg: .asciz "[PHY-LANE] poll PHY_ENABLE and PHY_READY\r\n"
