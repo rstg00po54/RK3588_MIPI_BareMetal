@@ -2514,6 +2514,12 @@ vid_fail:
     adr x0, newline
     bl puts
 vid_stop:
+#ifdef MIPI_ORDERED_STOP_TEST
+    /* Vendor video-mode disable keeps the CRTC scanning until DSI
+     * has changed mode. Stopping VP2 first can strand an IPI frame. */
+    adr x0, vid_order_msg
+    bl puts
+#else
     /* Standby and disconnect before powering off Host/PHY. */
     ldr w0, [x24, #0xe00]
     orr w0, w0, #0x80000000
@@ -2523,6 +2529,7 @@ vid_stop:
     dsb sy
     mov x0, #20
     bl pg_wait_ms
+#endif
     /* Vendor dw_mipi_dsi2_disable(): clear max pixel packet before CMD.
      * Keep interface connected until the command-mode transition. */
     str wzr, [x17, #0x344]
@@ -2533,10 +2540,30 @@ vid_stop:
     add x25, x17, #0x1c
     mov w26, #7
     mov w28, #2
+#ifdef MIPI_ORDERED_STOP_TEST
+    /* 80 ms maximum timer budget; strict equality, not mode & 2. */
+    lsl x27, x27, #3
+    bl pmu_poll
+    lsr x27, x27, #3
+#else
     lsl x27, x27, #1
     bl pmu_poll
     lsr x27, x27, #1
+#endif
     cbnz w0, vid_stop_timeout
+#ifdef MIPI_ORDERED_STOP_TEST
+    adr x0, vid_order_cmd
+    bl puts
+    /* Now stop scanout; CMD mode no longer consumes IPI pixels. */
+    ldr w0, [x24, #0xe00]
+    orr w0, w0, #0x80000000
+    str w0, [x24, #0xe00]
+    ldr w0, =0x48004
+    str w0, [x24]
+    dsb sy
+    mov x0, #20
+    bl pg_wait_ms
+#endif
     str wzr, [x24, #0x28]
     str wzr, [x24, #0xe08]
     ldr w0, =0x48004
@@ -2561,6 +2588,18 @@ vid_stop_timeout:
     bl hex
     adr x0, newline
     bl puts
+#ifdef MIPI_ORDERED_STOP_TEST
+    /* A failed transition is not a CMD-mode success. Force safe
+     * shutdown without sending DCS commands in the wrong mode. */
+    ldr w0, [x24, #0xe00]
+    orr w0, w0, #0x80000000
+    str w0, [x24, #0xe00]
+    ldr w0, =0x48004
+    str w0, [x24]
+    dsb sy
+    mov x0, #20
+    bl pg_wait_ms
+#endif
     str wzr, [x24, #0x28]
     str wzr, [x24, #0xe08]
     ldr w0, =0x48004
@@ -3026,6 +3065,10 @@ vid_cfg_ok: .asciz "[VIDEO] VP2 timing readback PASS; DSI IPI configured\r\n"
 vid_mode_ok: .asciz "[VIDEO] DSI VIDEO_MODE PASS\r\n"
 vid_scan_ok: .asciz "[VIDEO] TWO VP2 LINE FLAG EVENTS PASS\r\n"
 vid_irq_ok: .asciz "[VIDEO] DSI IRQ STATUS ZERO\r\n"
+#ifdef MIPI_ORDERED_STOP_TEST
+vid_order_msg: .asciz "[STOP] request CMD while VP2 still scanning\r\n"
+vid_order_cmd: .asciz "[STOP] MODE_STATUS == 2; stopping VP2\r\n"
+#endif
 vid_stop_bad: .asciz "[VIDEO] COMMAND_MODE restore timeout, status="
 vid_stop_ok: .asciz "[VIDEO] VP2 standby, DSI command mode restored\r\n"
 vid_bad: .asciz "[VIDEO] FAIL "
