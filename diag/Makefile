@@ -3,7 +3,7 @@ CC = $(CROSS_COMPILE)gcc
 LD = $(CROSS_COMPILE)ld
 OBJCOPY = $(CROSS_COMPILE)objcopy
 CFLAGS = -std=c11 -Wall -Wextra -Werror -ffreestanding -fno-builtin -fno-stack-protector -fno-pie -fno-pic -fno-asynchronous-unwind-tables -fno-unwind-tables -mgeneral-regs-only -O2
-.PHONY: all clean code472 code472-pmu code472-probe code472-pll code472-lane code472-host code472-tx code472-panel-gpio code472-panel-init code472-panel-read code472-video code472-colorbar code472-backlight-diag code472-ipi code472-half code472-fb code472-fb-route code472-fb-axi code472-fb-bus code472-fb-window
+.PHONY: all clean code472 code472-pmu code472-probe code472-pll code472-lane code472-host code472-tx code472-panel-gpio code472-panel-init code472-panel-read code472-video code472-colorbar code472-backlight-diag code472-ipi code472-half code472-fb code472-fb-route code472-fb-axi code472-fb-bus code472-fb-window code472-pwm-output
 all:
 	@test -n "$(LOAD_ADDR)" -a -n "$(UART_BASE)" || { echo "Set verified LOAD_ADDR and UART_BASE explicitly"; exit 1; }
 	mkdir -p build
@@ -117,6 +117,12 @@ code472-fb-window:
 	$(CC) -DMIPI_PMU_TEST -DMIPI_REG_PROBE -DMIPI_PLL_TEST -DMIPI_LANE_TEST -DMIPI_HOST_TEST -DMIPI_PANEL_GPIO_TEST -DMIPI_PANEL_INIT_TEST -DMIPI_PANEL_READ_TEST -DMIPI_VIDEO_TEST -DMIPI_IPI_TEST -DMIPI_FB_TEST -DMIPI_FB_ROUTE_TEST -DMIPI_FB_AXI_TEST -DMIPI_FB_BUS_TEST -DMIPI_FB_WINDOW_TEST -c code472.S -o build/fb-window/code472.o
 	$(LD) -Ttext=0 --entry=_start build/fb-window/code472.o -o build/fb-window/code472.elf
 	$(OBJCOPY) -O binary -j .text build/fb-window/code472.elf build/fb-window/code472.bin
+
+code472-pwm-output:
+	mkdir -p build/pwm-output
+	$(CC) -DMIPI_PMU_TEST -DMIPI_REG_PROBE -DMIPI_PLL_TEST -DMIPI_LANE_TEST -DMIPI_HOST_TEST -DMIPI_PANEL_GPIO_TEST -DMIPI_PANEL_INIT_TEST -DMIPI_PANEL_READ_TEST -DMIPI_VIDEO_TEST -DMIPI_IPI_TEST -DMIPI_PWM_OUTPUT_TEST -c code472.S -o build/pwm-output/code472.o
+	$(LD) -Ttext=0 --entry=_start build/pwm-output/code472.o -o build/pwm-output/code472.elf
+	$(OBJCOPY) -O binary -j .text build/pwm-output/code472.elf build/pwm-output/code472.bin
 
 clean:
 	rm -rf build
