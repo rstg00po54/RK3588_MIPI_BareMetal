@@ -23,9 +23,9 @@ int main(void){
     const uint32_t rates[4]={1200000000,1000000000,0,0};
     struct fake f={.repair=1u<<16,.host_sel=14};
     struct rk_display_snapshot s;
-    assert(rk_display_preflight(0,rates,rd,&f,&s)==0&&s.sys_hz==80000000&&s.blockers==0&&f.reads==15);
+    assert(rk_display_preflight(0,rates,rd,&f,&s)==0&&s.sys_hz==80000000&&s.blockers==0&&f.reads==16);
     f.repair=0;f.memory=1u<<25;f.idle=1u<<13;f.host_gate=1u<<4;f.ref_sel=1;
     assert(rk_display_preflight(0,rates,rd,&f,&s)==0);
-    assert((s.blockers&55u)==55u);
+    assert((s.blockers&47u)==47u);
     return 0;
 }
