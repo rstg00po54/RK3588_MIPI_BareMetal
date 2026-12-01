@@ -52,6 +52,8 @@ int main(void)
  struct vop_pmu_io io={&f,rd,wr,delay,1};
  assert(vop_pmu_power_on(&io,&r)==0&&r.step==VOP_PMU_DONE&&f.writes==2&&!r.memory_cycle);
  assert(vop_pmu_power_on(&io,&r)==0&&r.already_on&&r.writes==0&&f.writes==2);
+ f=cold(0);f.req=0;
+ assert(vop_pmu_power_on(&io,&r)==0&&r.step==VOP_PMU_DONE&&f.writes==2);
  f=cold(1);
  assert(vop_pmu_power_on(&io,&r)==0&&r.memory_cycle&&r.wait_us==20&&f.writes==4);
  f=cold(0);f.stall=1;
