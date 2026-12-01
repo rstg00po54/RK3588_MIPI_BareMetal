@@ -697,6 +697,7 @@ lane_cleanup_fail:
     b pll_disable
 lane_cleanup_bad: .asciz "[PHY-LANE] CLEANUP verification FAILED; power cycle required\r\n"
 #ifdef MIPI_HOST_TEST
+.balign 4
 /* x0 divisor of confirmed 10ms ticks; preserve x25 and x27. */
 host_delay:
     udiv x4, x27, x0
@@ -730,6 +731,7 @@ host_start:
     str w0, [x17, #0xc]
     dsb sy
     ldr w1, [x17, #0xc]
+    add x25, x17, #0xc
     tbz w1, #0, host_fail
     mov w0, #2
     str w0, [x17, #0x18]
