@@ -1824,6 +1824,11 @@ fb_baseline_hold:
     bl puts
     bl fb_snapshot
 #endif
+#ifdef MIPI_FB_BUS_TEST
+    adr x0, fb_bus_banner
+    bl puts
+    bl fb_bus_snapshot
+#endif
 #ifdef MIPI_FB_AXI_TEST
     /* Vendor RK3588 VOP2 enable sequence: disable global auto gating.
      * CPU DAIF remains masked; enable only peripheral AXI bus error
@@ -2018,6 +2023,11 @@ fb_disable:
     adr x0, fb_axi_end
     bl puts
     bl fb_snapshot
+#ifdef MIPI_FB_BUS_TEST
+    adr x0, fb_bus_end_msg
+    bl puts
+    bl fb_bus_snapshot
+#endif
     mov w0, #0x20000
     str w0, [x24, #0x80]
     str w0, [x24, #0x90]
@@ -2113,6 +2123,42 @@ fb_snapshot_regs:
     .word 0xfdd91820,0xfdd91824,0xfdd91828,0xfdd91830
     .word 0xfdd97e04,0xfdd97f04,0xfde20020,0xfec20070
 fb_snapshot_end:
+#ifdef MIPI_FB_BUS_TEST
+/* Read-only DDR firewall snapshot. ATF defines 16 region words,
+ * 42 master words and CON at 0xf0. Do not change permissions.
+ * Address printed before each read to localize any abort. */
+.balign 4
+fb_bus_snapshot:
+    mov x22, x30
+    ldr w20, =0xfe030000
+    ldr w21, =0xfe0300f4
+fb_bus_loop:
+    mov x0, x20
+    mov w1, #8
+    bl hex
+    adr x0, equals
+    bl puts
+    dsb sy
+    ldr w0, [x20]
+    dsb sy
+    mov w1, #8
+    bl hex
+    adr x0, newline
+    bl puts
+    add x20, x20, #4
+    /* Skip undocumented 0xe8 and 0xec. */
+    and w0, w20, #0xff
+    cmp w0, #0xe8
+    b.ne fb_bus_next
+    add x20, x20, #8
+fb_bus_next:
+    cmp x20, x21
+    b.lo fb_bus_loop
+    ret x22
+fb_bus_banner: .asciz "[FB-BUS] DDR firewall read-only BEFORE DMA\r\n"
+fb_bus_end_msg: .asciz "[FB-BUS] DDR firewall read-only AFTER DMA\r\n"
+.balign 4
+#endif
 #ifdef MIPI_FB_AXI_TEST
 fb_axi_msg: .asciz "[FB] AUTO_GATING disabled; AXI status enabled; route committed\r\n"
 fb_axi_end: .asciz "[FB] AXI diagnostic end snapshot\r\n"
