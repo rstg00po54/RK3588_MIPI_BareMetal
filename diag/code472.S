@@ -18,6 +18,8 @@ _start:
     bl hex
     adr x0, newline
     bl puts
+    mov w24, #0
+dump_regs:
     adr x20, regs
     adr x21, regs_end
 1:  cmp x20, x21
@@ -37,7 +39,11 @@ _start:
     adr x0, newline
     bl puts
     b 1b
-2:  adr x0, done
+2:
+#ifdef MIPI_PMU_TEST
+    cbz w24, pmu_experiment
+#endif
+    adr x0, done
     bl puts
 3:  wfe
     b 3b
@@ -73,11 +79,187 @@ hex:
     bl putc
     cbnz w13, 8b
     ret x11
+#ifdef MIPI_PMU_TEST
+/* Explicit opt-in cold VOP power experiment. No PHY, DSI, DMA or flash writes.
+ * Require the actual observed cold state: domain+memory off, both bus ACK/idle
+ * asserted; request bits may be zero (automatic idle) or both asserted.
+ * Existing clocks are preserved. No retained-memory reset or rollback here. */
+pmu_experiment:
+    adr x0, pmu_banner
+    bl puts
+    /* Check live gate and source selection; only known GPLL/CPLL ACLK path. */
+    ldr w25, =0xfd7c08d0
+    ldr w0, [x25]
+    mov w1, #0x30f
+    tst w0, w1
+    b.ne pmu_refuse
+    ldr w25, =0xfd7c04cc
+    ldr w0, [x25]
+    tbnz w0, #9, pmu_refuse
+    ldr w25, =0xfd7c04b8
+    ldr w26, [x25]
+    ubfx w0, w26, #5, #3
+    cmp w0, #1
+    b.hi pmu_refuse
+    /* GPLL/CPLL normal, powered, locked; no clock reprogramming. */
+    ldr w25, =0xfd7c0280
+    ldr w1, [x25]
+    cbnz w0, 20f
+    ubfx w1, w1, #2, #2
+    ldr w25, =0xfd7c01c0
+    b 21f
+20: ubfx w1, w1, #8, #2
+    ldr w25, =0xfd7c01a0
+21: cmp w1, #1
+    b.ne pmu_refuse
+    ldr w1, [x25, #4]
+    tbnz w1, #13, pmu_refuse
+    and w1, w1, #63
+    cbz w1, pmu_refuse
+    ldr w1, [x25, #24]
+    tbz w1, #15, pmu_refuse
+    ubfx w0, w26, #12, #2
+    cmp w0, #2
+    b.hi pmu_refuse
+    ldr w25, =0xfd8d8150
+    ldr w0, [x25]
+    tbz w0, #1, pmu_refuse
+    ldr w25, =0xfd8d8290
+    ldr w0, [x25]
+    tbnz w0, #16, pmu_refuse
+    ldr w25, =0xfd8d81f8
+    ldr w0, [x25]
+    tbz w0, #25, pmu_refuse
+    ldr w25, =0xfd8d810c
+    ldr w0, [x25]
+    and w0, w0, #0x6000
+    cbz w0, 22f
+    cmp w0, #0x6000
+    b.ne pmu_refuse
+22: ldr w25, =0xfd8d8118
+    ldr w0, [x25]
+    and w0, w0, #0x6000
+    cmp w0, #0x6000
+    b.ne pmu_refuse
+    ldr w25, =0xfd8d8120
+    ldr w0, [x25]
+    and w0, w0, #0x6000
+    cmp w0, #0x6000
+    b.ne pmu_refuse
+    mrs x27, cntfrq_el0
+    mov x0, #100
+    udiv x27, x27, x0
+    cbz x27, pmu_refuse
+    /* Confirm counter advances before writes. */
+    isb
+    mrs x0, cntpct_el0
+    mov w1, #0x10000
+23: isb
+    mrs x2, cntpct_el0
+    cmp x2, x0
+    b.ne 24f
+    subs w1, w1, #1
+    b.ne 23b
+    b pmu_refuse
+24: adr x0, pmu_power
+    bl puts
+    ldr w25, =0xfd8d8150
+    mov w0, #0x20000
+    str w0, [x25]
+    dsb sy
+    ldr w25, =0xfd8d8290
+    mov w26, #0x10000
+    mov w28, w26
+    bl pmu_poll
+    cbnz w0, pmu_timeout
+    adr x0, pmu_mem
+    bl puts
+    ldr w25, =0xfd8d81f8
+    mov w26, #0x02000000
+    mov w28, #0
+    bl pmu_poll
+    cbnz w0, pmu_timeout
+    adr x0, pmu_idle
+    bl puts
+    ldr w25, =0xfd8d810c
+    mov w0, #0x60000000
+    str w0, [x25]
+    dsb sy
+    ldr w25, =0xfd8d8118
+    mov w26, #0x6000
+    mov w28, #0
+    bl pmu_poll
+    cbnz w0, pmu_timeout
+    ldr w25, =0xfd8d8120
+    bl pmu_poll
+    cbnz w0, pmu_timeout
+    adr x0, pmu_ok
+    bl puts
+    b pmu_after
+pmu_refuse:
+    adr x0, pmu_bad
+    bl puts
+    b pmu_after
+pmu_timeout:
+    mov w23, w1
+    adr x0, pmu_fail
+    bl puts
+    mov x0, x25
+    mov w1, #8
+    bl hex
+    adr x0, equals
+    bl puts
+    mov x0, x23
+    mov w1, #8
+    bl hex
+    adr x0, newline
+    bl puts
+pmu_after:
+    adr x0, pmu_after_msg
+    bl puts
+    mov w24, #1
+    b dump_regs
+/* x25 address, w26 mask, w28 expected, x27 10ms counter ticks.
+ * Additional iteration cap in case the counter stops. w1 last value. */
+pmu_poll:
+    isb
+    mrs x3, cntpct_el0
+    mov w4, #0x100000
+25: ldr w1, [x25]
+    and w2, w1, w26
+    cmp w2, w28
+    b.eq 26f
+    isb
+    mrs x2, cntpct_el0
+    sub x2, x2, x3
+    cmp x2, x27
+    b.hs 27f
+    subs w4, w4, #1
+    b.ne 25b
+27: mov w0, #1
+    ret
+26: mov w0, #0
+    ret
+pmu_banner: .asciz "[PMU-TEST] cold-only preflight\r\n"
+pmu_power: .asciz "[PMU-TEST] POWER request\r\n"
+pmu_mem: .asciz "[PMU-TEST] MEMORY wait\r\n"
+pmu_idle: .asciz "[PMU-TEST] IDLE release\r\n"
+pmu_ok: .asciz "[PMU-TEST] repair, memory and idle polls PASS\r\n"
+pmu_bad: .asciz "[PMU-TEST] REFUSED; no PMU writes\r\n"
+pmu_fail: .asciz "[PMU-TEST] TIMEOUT "
+pmu_after_msg: .asciz "[PMU-TEST] final snapshot\r\n"
+.balign 4
+.ltorg
+#endif
 banner: .asciz "\r\n[MIPI-CODE472] PC=0x"
 elmsg: .asciz " EL="
 newline: .asciz "\r\n"
 equals: .asciz " = "
+#ifdef MIPI_PMU_TEST
+done: .asciz "[PMU-TEST] END; power cycle to recover\r\n"
+#else
 done: .asciz "[MIPI-CODE472] END; no display writes\r\n"
+#endif
 digits: .ascii "0123456789abcdef"
 .balign 4
 regs:
@@ -93,4 +275,7 @@ regs:
     .word 0xfd7c01a0,0xfd7c01a4,0xfd7c01a8,0xfd7c01b8
     .word 0xfd7c0160,0xfd7c0164,0xfd7c0168,0xfd7c0178
     .word 0xfd7c0180,0xfd7c0184,0xfd7c0188,0xfd7c0198
+#ifdef MIPI_PMU_TEST
+    .word 0xfd7c04b8,0xfd7c04cc,0xfd8d81a4
+#endif
 regs_end:
