@@ -1336,13 +1336,33 @@ panel_read_power:
     bl hex
     adr x0, newline
     bl puts
-    /* Expected DCS short read response, one byte (DT=0x21), VC0. */
+    /* DCS one-byte reply: DT 0x21 short or DT 0x1c long WC=1.
+     * Require VC0. Do not drain an unexpected length blindly. */
     and w0, w16, #0xff
     cmp w0, #0x21
+    b.eq pr_short
+    cmp w0, #0x1c
     b.ne pr_unexpected
+    ubfx w0, w16, #8, #16
+    cmp w0, #1
+    b.ne pr_unexpected
+    ldr w16, [x17, #0x2cc]
+    dsb sy
+    adr x0, pr_payload
+    bl puts
+    mov w0, w16
+    mov w1, #8
+    bl hex
+    adr x0, newline
+    bl puts
+    and w16, w16, #0xff
+    b pr_print_value
+pr_short:
+    ubfx w16, w16, #8, #8
+pr_print_value:
     adr x0, pr_value
     bl puts
-    ubfx w0, w16, #8, #8
+    mov w0, w16
     mov w1, #2
     bl hex
     adr x0, newline
@@ -1385,9 +1405,10 @@ pr_timeout:
     b host_stop
 pr_banner: .asciz "[PANEL-READ] set max return size 1; DCS GET_POWER_MODE 0A\r\n"
 pr_header: .asciz "[PANEL-READ] RX HDR = "
+pr_payload: .asciz "[PANEL-READ] RX PLD = "
 pr_value: .asciz "[PANEL-READ] POWER MODE = "
-pr_ok: .asciz "[PANEL-READ] DCS SHORT RESPONSE PASS; IRQ STATUS ZERO\r\n"
-pr_bad_type: .asciz "[PANEL-READ] UNEXPECTED RESPONSE TYPE/VC; no further commands\r\n"
+pr_ok: .asciz "[PANEL-READ] DCS RESPONSE PASS; IRQ STATUS ZERO\r\n"
+pr_bad_type: .asciz "[PANEL-READ] UNEXPECTED RESPONSE TYPE/VC/WC; no further commands\r\n"
 pr_bad: .asciz "[PANEL-READ] TIMEOUT/IRQ "
 .balign 4
 #endif
