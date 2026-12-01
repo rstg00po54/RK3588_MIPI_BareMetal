@@ -387,7 +387,8 @@ phy_pll_test:
     tbnz w0, #0, probe_refuse
     add x25, x29, #0x300
     mov w26, #5
-30: ldr w0, [x25], #0x100
+30: ldr w0, [x25]
+    add x25, x25, #0x100
     tbnz w0, #0, probe_refuse
     subs w26, w26, #1
     b.ne 30b
