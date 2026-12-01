@@ -17,7 +17,7 @@ payload = args.payload.resolve(strict=True)
 out = args.out.resolve()
 if out.name != "mipi-diag-RAM-ONLY.bin":
     p.error("output name must be mipi-diag-RAM-ONLY.bin")
-if out.exists() or out.is_relative_to(rkbin):
+if out.exists() or (out == rkbin or rkbin in out.parents):
     p.error("output must be new and outside rkbin")
 if not payload.is_file() or not 0 < payload.stat().st_size <= 65536:
     p.error("invalid diagnostic payload size")
@@ -51,7 +51,10 @@ with tempfile.NamedTemporaryFile(mode="w", suffix=".ini", dir=out.parent, delete
 try:
     subprocess.run([str(merger), os.path.relpath(tmp, rkbin)], cwd=rkbin, check=True)
 finally:
-    tmp.unlink(missing_ok=True)
+    try:
+        tmp.unlink()
+    except FileNotFoundError:
+        pass
 if not out.is_file() or out.stat().st_size == 0:
     raise SystemExit("boot_merger did not produce a loader")
 print(f"{out}: RAM ONLY, rkdeveloptool db only; NEVER flash or use ul")
