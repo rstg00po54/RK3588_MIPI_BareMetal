@@ -1743,6 +1743,23 @@ fb_regions_check:
     add x25, x25, #0x30
     subs w7, w7, #1
     b.ne fb_regions_check
+#ifdef MIPI_C_DRAW_TEST
+    /* CODE472 cold-only: reserve a separate 16KiB stack at
+     * 0x10800000..0x10803fff, outside the test DMA aperture.
+     * AAPCS64 preserves x19..x29; GCC reserves x18; restore x17 DSI.
+     * Never use inherited SP for C before this explicit setup. */
+    mov x28, sp
+    ldr w0, =0x10804000
+    mov sp, x0
+    bl code472_draw_demo
+    mov sp, x28
+    ldr w17, =0xfde20000
+    cbnz w0, fb_refuse
+    adr x0, fb_c_draw_ok
+    bl puts
+    ldr w20, =0x10000000
+    ldr w21, =0x107e9000
+#else
     /* Fill four 540x960 quadrants with opaque ARGB8888. */
     ldr w20, =0x10000000
     mov x21, x20
@@ -1769,6 +1786,7 @@ fb_right:
     b.ne fb_right
     subs w6, w6, #1
     b.ne fb_row
+#endif
 #ifdef MIPI_FB_WINDOW_TEST
     /* Initialize the entire dedicated 8 MiB test aperture, including
      * unused tail, before any non-secure DMA access. */
@@ -2307,6 +2325,9 @@ fb_before: .asciz "[FB] BEFORE overlay configuration\r\n"
 fb_active: .asciz "[FB] ACTIVE register snapshot\r\n"
 fb_final: .asciz "[FB] FINAL active register snapshot\r\n"
 .balign 4
+#endif
+#ifdef MIPI_C_DRAW_TEST
+fb_c_draw_ok: .asciz "[C-DRAW] ARGB8888 rectangles rendered\r\n"
 #endif
 fb_banner: .asciz "[FB] ESMART0 DDR framebuffer 1080x1920 at 10000000\r\n"
 fb_mem_ok: .asciz "[FB] CPU fill and cache clean PASS\r\n"
