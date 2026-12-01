@@ -1824,6 +1824,50 @@ fb_baseline_hold:
     bl puts
     bl fb_snapshot
 #endif
+#ifdef MIPI_FB_AXI_TEST
+    /* Vendor RK3588 VOP2 enable sequence: disable global auto gating.
+     * CPU DAIF remains masked; enable only peripheral AXI bus error
+     * and VP2 post-buffer-empty status collection. */
+    ldr w0, [x24, #8]
+    bic w0, w0, #0x80000000
+    str w0, [x24, #8]
+    dsb sy
+    ldr w25, =0xfdd90008
+    ldr w1, [x25]
+    tbnz w1, #31, fb_bad
+    mov w0, #0x20002
+    str w0, [x24, #0x84]
+    str w0, [x24, #0x94]
+    str w0, [x24, #0x80]
+    str w0, [x24, #0x90]
+    mov w0, #0x100010
+    str w0, [x24, #0xc4]
+    str w0, [x24, #0xc0]
+    dsb sy
+    /* Commit routing separately before programming the new window. */
+    ldr w0, =0x90000000
+    str w0, [x24, #0x600]
+    ldr w0, =0x76543012
+    str w0, [x24, #0x604]
+    ldr w0, [x24, #0x608]
+    ldr w1, =0x0300ffff
+    bic w0, w0, w1
+    ldr w1, =0x02007088
+    orr w0, w0, w1
+    str w0, [x24, #0x608]
+    ldr w0, =0x48004
+    str w0, [x24]
+    dsb sy
+    mov x25, x24
+    mov w26, #4
+    mov w28, #0
+    lsl x27, x27, #3
+    bl pmu_poll
+    lsr x27, x27, #3
+    cbnz w0, fb_bad
+    adr x0, fb_axi_msg
+    bl puts
+#endif
     /* Program one opaque layer while all other regions stay disabled. */
     adr x20, fb_regs
     adr x21, fb_regs_end
@@ -1905,11 +1949,26 @@ fb_verify:
     bl puts
     bl fb_snapshot
 #endif
+#ifdef MIPI_FB_AXI_TEST
+    /* Record startup status, then clear once to distinguish persistent
+     * underflow from a single mode/plane transition. */
+    mov w0, #0x100010
+    str w0, [x24, #0xc4]
+    dsb sy
+#endif
     mov w23, #120
 fb_hold:
     mov x0, #50
     bl pg_wait_ms
     cbnz w0, fb_disable
+#ifdef MIPI_FB_AXI_TEST
+    ldr w25, =0xfdd90088
+    ldr w1, [x25]
+    tbnz w1, #1, fb_bad
+    ldr w25, =0xfdd90098
+    ldr w1, [x25]
+    tbnz w1, #1, fb_bad
+#endif
     ldr w25, =0xfdd97e04
     ldr w1, [x25]
     cmp w1, #0x18
@@ -1954,6 +2013,18 @@ fb_bad:
     adr x0, newline
     bl puts
 fb_disable:
+#ifdef MIPI_FB_AXI_TEST
+    /* Snapshot even on failure, before clearing status/turning off. */
+    adr x0, fb_axi_end
+    bl puts
+    bl fb_snapshot
+    mov w0, #0x20000
+    str w0, [x24, #0x80]
+    str w0, [x24, #0x90]
+    mov w0, #0x100000
+    str w0, [x24, #0xc0]
+    dsb sy
+#endif
     ldr w25, =0xfec20000
     mov w0, #0x40000
     str w0, [x25]
@@ -2042,6 +2113,10 @@ fb_snapshot_regs:
     .word 0xfdd91820,0xfdd91824,0xfdd91828,0xfdd91830
     .word 0xfdd97e04,0xfdd97f04,0xfde20020,0xfec20070
 fb_snapshot_end:
+#ifdef MIPI_FB_AXI_TEST
+fb_axi_msg: .asciz "[FB] AUTO_GATING disabled; AXI status enabled; route committed\r\n"
+fb_axi_end: .asciz "[FB] AXI diagnostic end snapshot\r\n"
+#endif
 fb_baseline: .asciz "[FB] BASELINE horizontal colorbar 2s\r\n"
 fb_before: .asciz "[FB] BEFORE overlay configuration\r\n"
 fb_active: .asciz "[FB] ACTIVE register snapshot\r\n"
