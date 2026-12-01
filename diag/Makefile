@@ -3,7 +3,7 @@ CC = $(CROSS_COMPILE)gcc
 LD = $(CROSS_COMPILE)ld
 OBJCOPY = $(CROSS_COMPILE)objcopy
 CFLAGS = -std=c11 -Wall -Wextra -Werror -ffreestanding -fno-builtin -fno-stack-protector -fno-pie -fno-pic -fno-asynchronous-unwind-tables -fno-unwind-tables -mgeneral-regs-only -O2
-.PHONY: all clean code472 code472-pmu code472-probe code472-pll code472-lane code472-host code472-tx code472-panel-gpio code472-panel-init code472-panel-read code472-video code472-colorbar code472-backlight-diag code472-ipi code472-half code472-fb code472-fb-route code472-fb-axi code472-fb-bus code472-fb-window code472-pwm-output code472-stop
+.PHONY: all clean code472 code472-pmu code472-probe code472-pll code472-lane code472-host code472-tx code472-panel-gpio code472-panel-init code472-panel-read code472-video code472-colorbar code472-backlight-diag code472-ipi code472-half code472-fb code472-fb-route code472-fb-axi code472-fb-bus code472-fb-window code472-pwm-output code472-stop code472-c-draw
 all:
 	@test -n "$(LOAD_ADDR)" -a -n "$(UART_BASE)" || { echo "Set verified LOAD_ADDR and UART_BASE explicitly"; exit 1; }
 	mkdir -p build
@@ -129,6 +129,14 @@ code472-stop:
 	$(CC) -DMIPI_PMU_TEST -DMIPI_REG_PROBE -DMIPI_PLL_TEST -DMIPI_LANE_TEST -DMIPI_HOST_TEST -DMIPI_PANEL_GPIO_TEST -DMIPI_PANEL_INIT_TEST -DMIPI_PANEL_READ_TEST -DMIPI_VIDEO_TEST -DMIPI_IPI_TEST -DMIPI_PWM_OUTPUT_TEST -DMIPI_ORDERED_STOP_TEST -c code472.S -o build/stop/code472.o
 	$(LD) -Ttext=0 --entry=_start build/stop/code472.o -o build/stop/code472.elf
 	$(OBJCOPY) -O binary -j .text build/stop/code472.elf build/stop/code472.bin
+
+code472-c-draw:
+	mkdir -p build/c-draw
+	$(CC) -DMIPI_PMU_TEST -DMIPI_REG_PROBE -DMIPI_PLL_TEST -DMIPI_LANE_TEST -DMIPI_HOST_TEST -DMIPI_PANEL_GPIO_TEST -DMIPI_PANEL_INIT_TEST -DMIPI_PANEL_READ_TEST -DMIPI_VIDEO_TEST -DMIPI_IPI_TEST -DMIPI_FB_TEST -DMIPI_FB_ROUTE_TEST -DMIPI_FB_AXI_TEST -DMIPI_FB_BUS_TEST -DMIPI_FB_WINDOW_TEST -DMIPI_ORDERED_STOP_TEST -DMIPI_C_DRAW_TEST -c code472.S -o build/c-draw/code472.o
+	$(CC) $(CFLAGS) -ffixed-x18 -fno-tree-loop-distribute-patterns -I../include -c ../src/fb_draw.c -o build/c-draw/fb_draw.o
+	$(CC) $(CFLAGS) -ffixed-x18 -I../include -c fb_demo.c -o build/c-draw/fb_demo.o
+	$(LD) -T code472_c.ld build/c-draw/code472.o build/c-draw/fb_draw.o build/c-draw/fb_demo.o -o build/c-draw/code472.elf
+	$(OBJCOPY) -O binary -j .text build/c-draw/code472.elf build/c-draw/code472.bin
 
 clean:
 	rm -rf build
