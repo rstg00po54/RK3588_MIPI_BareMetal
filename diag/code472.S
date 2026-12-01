@@ -2424,7 +2424,8 @@ pwm_output_check:
     adr x0, newline
     bl puts
     ldr w25, =0xfd5f8020
-    mov w0, #0x0f000b00
+    movz w0, #0x0b00
+    movk w0, #0x0f00, lsl #16
     str w0, [x25]
     dsb sy
     ldr w1, [x25]
