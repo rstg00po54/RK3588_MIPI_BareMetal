@@ -750,7 +750,11 @@ host_start:
     cbnz w0, host_fail
     adr x0, host_ok_msg
     bl puts
+#ifdef MIPI_TX_TEST
+    b tx_test
+#else
     b host_stop
+#endif
 host_fail:
     mov w16, w1
     adr x0, host_fail_msg
@@ -800,6 +804,110 @@ host_off_fail:
     adr x0, host_off_bad
     bl puts
     b lane_cleanup
+#ifdef MIPI_TX_TEST
+/* Empty connector only: exercise CRI short/long LP writes, no BTA read.
+ * No panel power/reset/backlight or VOP scanout. Internal completion only. */
+.balign 4
+tx_test:
+    adr x0, tx_banner
+    bl puts
+    /* Keep noncontinuous clock for this isolated LP-only test. */
+    ldr w0, [x17, #0x20c]
+    orr w0, w0, #0x100000
+    str w0, [x17, #0x20c]
+    dsb sy
+    ldr w1, [x17, #0x20c]
+    add x25, x17, #0x20c
+    tbz w1, #20, host_fail
+    adr x0, tx_short_msg
+    bl puts
+    /* DCS short write, VC0, NOP 00, LP flag bit24. */
+    ldr w0, =0x01000005
+    str w0, [x17, #0x2c0]
+    dsb sy
+    add x25, x17, #0x20
+    mov w26, #0x30000
+    mov w28, #0
+    mov x18, x27
+    mov x0, #10
+    udiv x27, x27, x0
+    bl pmu_poll
+    mov x27, x18
+    cbnz w0, host_fail
+    adr x0, tx_short_ok
+    bl puts
+    bl tx_irq_check
+    cbnz w0, tx_irq_fail
+    adr x0, tx_long_msg
+    bl puts
+    /* Use the first known panel command B9 FF 83 99 as test bytes.
+     * Only with connector empty, do not send to an unpowered panel. */
+    ldr w0, =0x9983ffb9
+    str w0, [x17, #0x2c4]
+    dsb sy
+    ldr w0, =0x01000439
+    str w0, [x17, #0x2c0]
+    dsb sy
+    add x25, x17, #0x20
+    mov w26, #0x30000
+    mov w28, #0
+    mov x18, x27
+    mov x0, #10
+    udiv x27, x27, x0
+    bl pmu_poll
+    mov x27, x18
+    cbnz w0, host_fail
+    adr x0, tx_long_ok
+    bl puts
+    bl tx_irq_check
+    cbnz w0, tx_irq_fail
+    adr x0, tx_ok
+    bl puts
+    b host_stop
+/* Read every documented IRQ status, return nonzero if any status flagged.
+ * No nested calls, preserve x17, x27, x29. w1 first nonzero, x25 its addr. */
+tx_irq_check:
+    adr x6, tx_irq_offsets
+    mov w7, #8
+tx_irq_loop:
+    ldr w8, [x6], #4
+    add x25, x17, x8
+    ldr w1, [x25]
+    cbnz w1, tx_irq_nonzero
+    subs w7, w7, #1
+    b.ne tx_irq_loop
+    mov w0, #0
+    ret
+tx_irq_nonzero:
+    mov w0, #1
+    ret
+tx_irq_fail:
+    mov w16, w1
+    adr x0, tx_irq_bad
+    bl puts
+    mov x0, x25
+    mov w1, #8
+    bl hex
+    adr x0, equals
+    bl puts
+    mov w0, w16
+    mov w1, #8
+    bl hex
+    adr x0, newline
+    bl puts
+    b host_stop
+.balign 4
+tx_irq_offsets:
+    .word 0x14,0x400,0x410,0x420,0x430,0x440,0x450,0x460
+tx_banner: .asciz "[DSI-TX] isolated LP test; panel must be disconnected\r\n"
+tx_short_msg: .asciz "[DSI-TX] DCS short NOP 05\r\n"
+tx_short_ok: .asciz "[DSI-TX] short CRI drained\r\n"
+tx_long_msg: .asciz "[DSI-TX] DCS long 39, WC=4\r\n"
+tx_long_ok: .asciz "[DSI-TX] long CRI drained\r\n"
+tx_ok: .asciz "[DSI-TX] BOTH PACKETS CRI COMPLETE; IRQ STATUS ZERO\r\n"
+tx_irq_bad: .asciz "[DSI-TX] IRQ STATUS NONZERO "
+.balign 4
+#endif
 host_cfg_msg: .asciz "[DSI-HOST] reset and manual config; SYS99MHz, IPI nominal32.844MHz\r\n"
 host_cfg_ok: .asciz "[DSI-HOST] PHY mode/clock readback PASS\r\n"
 host_start_msg: .asciz "[DSI-HOST] power up and request COMMAND_MODE\r\n"
@@ -807,7 +915,11 @@ host_ok_msg: .asciz "[DSI-HOST] COMMAND_MODE PASS; CRI idle\r\n"
 host_pre_bad: .asciz "[DSI-HOST] PREPARE FAILED; power cycle\r\n"
 host_fail_msg: .asciz "[DSI-HOST] MODE/CRI TIMEOUT "
 host_status_msg: .asciz "[DSI-HOST] status before shutdown\r\n"
+#ifdef MIPI_TX_TEST
+host_off_msg: .asciz "[DSI-HOST] powered off after TX diagnostic\r\n"
+#else
 host_off_msg: .asciz "[DSI-HOST] powered off; no packet sent\r\n"
+#endif
 host_off_bad: .asciz "[DSI-HOST] POWER OFF readback FAILED\r\n"
 .balign 4
 host_regs:
