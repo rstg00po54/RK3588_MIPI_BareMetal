@@ -38,6 +38,9 @@ static int prepare(void *ctx,unsigned port,uint32_t pixel,uint32_t sys)
  if((rc=display_grf_dphy(&b->cru,port)))return fail(b,rc);
  b->stage=RK_BOARD_VOP;
  if((rc=o->prepare_vop(o->ctx,&b->config)))return fail(b,rc);
+ b->stage=RK_BOARD_MMU;
+ const struct vop_mmu_io mi={b->cru,o->delay_us,1};
+ if((rc=vop_mmu_disable_paging(&mi,&b->mmu)))return fail(b,rc);
  b->mmio.authorized=1;
  b->stage=RK_BOARD_PIPELINE;return 0;
 }
@@ -60,7 +63,13 @@ static int clean(void *ctx,void *p,size_t n)
 static int quiesce(void *ctx)
 {
  struct rk3588_board *b=ctx;
- return b->claim_attempted?b->ops->quiesce(b->ops->ctx):0;
+ if(!b->claim_attempted)return 0;
+ int rc=b->ops->quiesce(b->ops->ctx);
+ if(rc||!b->mmio.authorized)return rc;
+ rc=vop_mmu_snapshot(&b->cru,&b->mmu);
+ if(rc)return rc;
+ return (b->mmu.active_vps||b->mmu.unsafe_mmus||
+         ((b->mmu.status[0]|b->mmu.status[1])&VOP_MMU_PAGING))?-4:0;
 }
 int rk3588_board_start(struct rk3588_board *b,const struct rk_board_ops *o,
  const struct display_config *c)
