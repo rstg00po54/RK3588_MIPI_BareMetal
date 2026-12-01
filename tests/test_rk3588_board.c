@@ -20,6 +20,8 @@ static int wr(void *p,uintptr_t a,uint32_t v)
   uint32_t m=v>>16;f->val[i]=(f->val[i]&~m)|(v&m);
  }else f->val[i]=v;
  if(a==0xfde20018u)set(f,0xfde2001cu,v);
+ if(a==0xfdd97e08u&&v==1)set(f,0xfdd97e04u,24);
+ if(a==0xfdd97f08u&&v==1)set(f,0xfdd97f04u,24);
  return 0;
 }
 static void delay(void *p,unsigned us){(void)p;(void)us;}
@@ -39,6 +41,8 @@ static void setup(struct fake *f)
  set(f,0xfd7c0280u,(1u<<2)|(1u<<4));
  set(f,0xfd7c01c0u,200);set(f,0xfd7c01c4u,2|(1u<<6));set(f,0xfd7c01d8u,1u<<15);
  set(f,0xfd7c0160u,160);set(f,0xfd7c0164u,3|(1u<<6));set(f,0xfd7c0178u,1u<<15);
+ for(unsigned i=0;i<4;i++)set(f,0xfdd90c00u+0x100*i,0x80000000u);
+ set(f,0xfdd97e04u,25);set(f,0xfdd97f04u,25);
  set(f,0xfd8d8290u,1u<<16);set(f,0xfeda0140u,1);
 }
 int main(void)
@@ -57,6 +61,8 @@ int main(void)
  assert(rk3588_board_start(&b,&o,&c)<0&&b.stage==RK_BOARD_PLL&&!f.writes);
  setup(&f);set(&f,0xfd7c0ad4u,1u<<3);
  assert(rk3588_board_start(&b,&o,&c)<0&&b.stage==RK_BOARD_PREFLIGHT&&!f.prepared);
+ setup(&f);set(&f,0xfdd97f04u,27);
+ assert(rk3588_board_start(&b,&o,&c)<0&&b.stage==RK_BOARD_MMU&&!f.panel);
  setup(&f);
  assert(rk3588_board_start(&b,&o,&c)==0&&b.stage==RK_BOARD_RUNNING);
  assert(f.prepared&&f.cleaned&&f.panel&&f.light&&b.mmio.authorized);
