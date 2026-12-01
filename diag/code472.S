@@ -22,6 +22,7 @@ _start:
 dump_regs:
     adr x20, regs
     adr x21, regs_end
+dump_range:
 1:  cmp x20, x21
     b.hs 2f
     ldr w22, [x20], #4
@@ -42,6 +43,10 @@ dump_regs:
 2:
 #ifdef MIPI_PMU_TEST
     cbz w24, pmu_experiment
+#ifdef MIPI_REG_PROBE
+    cmp w24, #2
+    b.eq probe_finished
+#endif
 #endif
     adr x0, done
     bl puts
@@ -221,7 +226,11 @@ pmu_experiment:
     cbnz w0, pmu_timeout
     adr x0, pmu_ok
     bl puts
+#ifdef MIPI_REG_PROBE
+    b probe_start
+#else
     b pmu_after
+#endif
 pmu_refuse:
     adr x0, pmu_bad
     bl puts
@@ -271,6 +280,117 @@ pmu_poll:
     ret
 26: mov w0, #0
     ret
+#ifdef MIPI_REG_PROBE
+/* Dedicated cold board after successful VOP power sequence.
+ * Recheck gates and resets; use GPLL /6 SYS for both DSI hosts.
+ * No PHY PLL/lane, panel, MMU or VOP configuration writes. */
+probe_start:
+    adr x0, probe_banner
+    bl puts
+    mov w23, #0x21
+    ldr w25, =0xfd7c08d4
+    ldr w0, [x25]
+    tst w0, #0xf0
+    b.ne probe_refuse
+    mov w23, #0x22
+    ldr w25, =0xfd7c0ad0
+    ldr w0, [x25]
+    tst w0, #0x3f0
+    b.ne probe_refuse
+    mov w23, #0x23
+    ldr w25, =0xfd7c0ad4
+    ldr w0, [x25]
+    ldr w1, =0x3fa
+    tst w0, w1
+    b.ne probe_refuse
+    mov w23, #0x24
+    ldr w25, =0xfd7c0804
+    ldr w0, [x25]
+    tbnz w0, #1, probe_refuse
+    ldr w25, =0xfd7c080c
+    ldr w0, [x25]
+    tbnz w0, #14, probe_refuse
+    ldr w25, =0xfd7c0810
+    ldr w0, [x25]
+    tbnz w0, #3, probe_refuse
+    mov w23, #0x25
+    ldr w25, =0xfd7c0a0c
+    ldr w0, [x25]
+    ldr w1, =0xc800
+    tst w0, w1
+    b.ne probe_refuse
+    ldr w25, =0xfd7c0a10
+    ldr w0, [x25]
+    mov w1, #0x19
+    tst w0, w1
+    b.ne probe_refuse
+    mov w23, #0x26
+    ldr w25, =0xfd7f0810
+    ldr w0, [x25]
+    tbnz w0, #3, probe_refuse
+    ldr w25, =0xfd7f0338
+    ldr w0, [x25]
+    tst w0, #0x1ff
+    b.ne probe_refuse
+    adr x0, probe_clock
+    bl puts
+    ldr w25, =0xfd7c04c8
+    ldr w0, =0x01ff0005
+    str w0, [x25]
+    dsb sy
+    ldr w1, [x25]
+    and w0, w1, #0x1ff
+    cmp w0, #5
+    b.ne pmu_timeout
+    ldr w25, =0xfd7c04cc
+    ldr w0, =0x01ff0005
+    str w0, [x25]
+    dsb sy
+    ldr w1, [x25]
+    and w0, w1, #0x1ff
+    cmp w0, #5
+    b.ne pmu_timeout
+    adr x0, probe_read
+    bl puts
+    mov w24, #2
+    adr x20, probe_regs
+    adr x21, probe_regs_end
+    b dump_range
+probe_finished:
+    adr x0, probe_ok
+    bl puts
+    b pmu_after
+probe_refuse:
+    adr x0, probe_bad
+    bl puts
+    mov w0, w23
+    mov w1, #2
+    bl hex
+    adr x0, newline
+    bl puts
+    b pmu_after
+probe_banner: .asciz "[REG-PROBE] preflight\r\n"
+probe_clock: .asciz "[REG-PROBE] DSI0/1 SYS GPLL/6 99MHz\r\n"
+probe_read: .asciz "[REG-PROBE] begin internal reads\r\n"
+probe_ok: .asciz "[REG-PROBE] ALL READS COMPLETE\r\n"
+probe_bad: .asciz "[REG-PROBE] REFUSED check=0x"
+.balign 4
+probe_regs:
+    /* VOP version, interface, VP controls, dual MMU status. */
+    .word 0xfdd90004,0xfdd90028,0xfdd9002c,0xfdd90030,0xfdd90060
+    .word 0xfdd90c00,0xfdd90d00,0xfdd90e00,0xfdd90f00
+    .word 0xfdd97e04,0xfdd97f04
+    /* DSI power/reset/mode/core/PHY configuration; avoid FIFO reads. */
+    .word 0xfde2000c,0xfde20010,0xfde20018,0xfde2001c,0xfde20020
+    .word 0xfde20100,0xfde20104
+    .word 0xfde3000c,0xfde30010,0xfde30018,0xfde3001c,0xfde30020
+    .word 0xfde30100,0xfde30104
+    /* GRF and DCPHY bias/PLL configuration/status. */
+    .word 0xfd5a4000,0xfd5a4004,0xfd5e8000,0xfd5ec000
+    .word 0xfeda0000,0xfeda0100,0xfeda0104,0xfeda0108,0xfeda0140
+    .word 0xfedb0000,0xfedb0100,0xfedb0104,0xfedb0108,0xfedb0140
+probe_regs_end:
+#endif
 pmu_banner: .asciz "[PMU-TEST] cold-only preflight\r\n"
 pmu_clock: .asciz "[PMU-TEST] ACLK GPLL/3 198MHz\r\n"
 pmu_power: .asciz "[PMU-TEST] POWER request\r\n"
