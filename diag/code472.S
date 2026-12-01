@@ -1291,6 +1291,261 @@ panel_fail:
     adr x0, newline
     bl puts
     b host_stop
+#ifdef MIPI_VIDEO_TEST
+.balign 4
+/* VP2 hardware colorbar, no framebuffer DMA or backlight. Cold diagnostic.
+ * GPLL already verified 594MHz, /9 DCLK 66MHz, core/out /2 -> 33MHz,
+ * 4 pixels/cycle -> 132MHz (60.285Hz, +0.475% vs vendor). */
+video_test:
+    adr x0, vid_banner
+    bl puts
+    ldr w25, =0xfdd90060
+    ldr w1, [x25]
+    mov w0, #0x8f00
+    and w1, w1, w0
+    cmp w1, w0
+    b.ne vid_refuse
+    /* All cluster and esmart power domains must be off. */
+    ldr w25, =0xfdd90028
+    ldr w1, [x25]
+    cbnz w1, vid_refuse
+    ldr w25, =0xfdd900c0
+    ldr w1, [x25]
+    cbnz w1, vid_refuse
+    ldr w25, =0xfdd90e00
+    ldr w1, [x25]
+    tbnz w1, #31, vid_gates
+    b vid_refuse
+vid_gates:
+    ldr w25, =0xfd7c08d0
+    ldr w1, [x25]
+    tbnz w1, #12, vid_refuse
+    ldr w25, =0xfd7c08d4
+    ldr w1, [x25]
+    tbnz w1, #1, vid_refuse
+    ldr w25, =0xfd7c04c0
+    ldr w0, =0x187f0008
+    str w0, [x25]
+    dsb sy
+    ldr w1, [x25]
+    and w1, w1, #0x7f
+    cmp w1, #8
+    b.ne vid_refuse
+    ldr w1, [x25]
+    tst w1, #0x1800
+    b.ne vid_refuse
+    adr x0, vid_clock_ok
+    bl puts
+    ldr w24, =0xfdd90000
+    /* Dedicated VP2 only. All other interfaces still disabled. */
+    ldr w0, [x24, #0x30]
+    orr w0, w0, #0x10000000
+    str w0, [x24, #0x30]
+    ldr w0, [x24, #0x2c]
+    bic w0, w0, #0x800
+    bic w0, w0, #0x3000000
+    str w0, [x24, #0x2c]
+    adr x20, vid_vop_regs
+    adr x21, vid_vop_end
+vid_vop_loop:
+    ldp w6, w7, [x20], #8
+    str w7, [x24, x6]
+    cmp x20, x21
+    b.lo vid_vop_loop
+    ldr w0, =0x48004
+    str w0, [x24]
+    dsb sy
+    adr x20, vid_vop_regs
+vid_vop_check:
+    ldp w6, w7, [x20], #8
+    add x25, x24, x6
+    ldr w1, [x25]
+    cmp w1, w7
+    b.ne vid_fail
+    cmp x20, x21
+    b.lo vid_vop_check
+    /* RGB888 to DSI0; vendor GRF depth=5 and format=0. */
+    ldr w25, =0xfd5a4000
+    ldr w0, =0x00ff0050
+    str w0, [x25]
+    dsb sy
+    ldr w1, [x25]
+    and w1, w1, #0xff
+    cmp w1, #0x50
+    b.ne vid_fail
+    adr x20, vid_dsi_regs
+    adr x21, vid_dsi_end
+vid_dsi_loop:
+    ldp w6, w7, [x20], #8
+    str w7, [x17, x6]
+    cmp x20, x21
+    b.lo vid_dsi_loop
+    ldr w0, [x17, #0x104]
+    bic w0, w0, #1
+    str w0, [x17, #0x104]
+    dsb sy
+    adr x0, vid_cfg_ok
+    bl puts
+    /* Connect VP2 to DSI0 and enter video mode while VP2 in standby. */
+    mov w0, #0x40
+    str w0, [x24, #0x28]
+    ldr w0, =0x48004
+    str w0, [x24]
+    dsb sy
+    mov w0, #3
+    str w0, [x17, #0x18]
+    dsb sy
+    add x25, x17, #0x1c
+    mov w26, #7
+    mov w28, #3
+    lsl x27, x27, #1
+    bl pmu_poll
+    lsr x27, x27, #1
+    cbnz w0, vid_fail
+    adr x0, vid_mode_ok
+    bl puts
+    /* Program line flag and clear stale flags, no IRQ enable. */
+    ldr w0, =0x07990799
+    str w0, [x24, #0x78]
+    mov w0, #0x00040004
+    str w0, [x24, #0xc4]
+    str wzr, [x24, #0xe00]
+    ldr w0, =0x48004
+    str w0, [x24]
+    dsb sy
+    add x25, x24, #0xcc
+    mov w26, #4
+    mov w28, #4
+    lsl x27, x27, #2
+    bl pmu_poll
+    lsr x27, x27, #2
+    cbnz w0, vid_fail
+    mov w0, #0x00040004
+    str w0, [x24, #0xc4]
+    dsb sy
+    lsl x27, x27, #2
+    bl pmu_poll
+    lsr x27, x27, #2
+    cbnz w0, vid_fail
+    adr x0, vid_scan_ok
+    bl puts
+    /* Inspect DSI status before stopping. */
+    adr x6, panel_irq_offsets
+    mov w7, #8
+vid_irq_loop:
+    ldr w8, [x6], #4
+    add x25, x17, x8
+    ldr w1, [x25]
+    cbnz w1, vid_fail
+    subs w7, w7, #1
+    b.ne vid_irq_loop
+    adr x0, vid_irq_ok
+    bl puts
+    b vid_stop
+vid_fail:
+    mov w16, w1
+    adr x0, vid_bad
+    bl puts
+    mov x0, x25
+    mov w1, #8
+    bl hex
+    adr x0, equals
+    bl puts
+    mov w0, w16
+    mov w1, #8
+    bl hex
+    adr x0, newline
+    bl puts
+vid_stop:
+    /* Standby and disconnect before powering off Host/PHY. */
+    ldr w0, [x24, #0xe00]
+    orr w0, w0, #0x80000000
+    str w0, [x24, #0xe00]
+    ldr w0, =0x48004
+    str w0, [x24]
+    dsb sy
+    mov x0, #20
+    bl pg_wait_ms
+    str wzr, [x24, #0x28]
+    str wzr, [x24, #0xe08]
+    ldr w0, =0x48004
+    str w0, [x24]
+    dsb sy
+    mov w0, #2
+    str w0, [x17, #0x18]
+    dsb sy
+    add x25, x17, #0x1c
+    mov w26, #7
+    mov w28, #2
+    lsl x27, x27, #1
+    bl pmu_poll
+    lsr x27, x27, #1
+    cbnz w0, host_stop
+    mov w0, #0x100000
+    str w0, [x17, #0x20c]
+    ldr w0, [x17, #0x104]
+    orr w0, w0, #1
+    str w0, [x17, #0x104]
+    dsb sy
+    adr x0, vid_stop_ok
+    bl puts
+    mov w22, #19
+    b panel_read_resume
+vid_refuse:
+    mov w16, w1
+    adr x0, vid_refused
+    bl puts
+    mov x0, x25
+    mov w1, #8
+    bl hex
+    adr x0, equals
+    bl puts
+    mov w0, w16
+    mov w1, #8
+    bl hex
+    adr x0, newline
+    bl puts
+    b panel_read_resume
+.balign 4
+vid_vop_regs:
+    .word 0xe00,0x80000000
+    .word 0xe0c,0x5
+    .word 0xe04,0x0
+    .word 0xe08,0x3
+    .word 0xe2c,0x0
+    .word 0xe34,0x1e0456
+    .word 0xe38,0x190799
+    .word 0xe40,0x0
+    .word 0xe48,0x460000a
+    .word 0xe4c,0x1e0456
+    .word 0xe50,0x7a30005
+    .word 0xe54,0x190799
+vid_vop_end:
+vid_dsi_regs:
+    .word 0x134,0x1d174
+    .word 0x300,0x50
+    .word 0x344,0x438
+    .word 0x304,0x48ba3
+    .word 0x30c,0x91746
+    .word 0x314,0x1eae8ba
+    .word 0x31c,0x1fd1746
+    .word 0x324,0x5
+    .word 0x32c,0x14
+    .word 0x334,0x780
+    .word 0x33c,0xa
+    .word 0x20c,0x2
+vid_dsi_end:
+vid_banner: .asciz "[VIDEO] VP2 hardware colorbar, no DMA/backlight\r\n"
+vid_clock_ok: .asciz "[VIDEO] DCLK GPLL/9 66MHz, IPI 33MHz\r\n"
+vid_cfg_ok: .asciz "[VIDEO] VP2 timing readback PASS; DSI IPI configured\r\n"
+vid_mode_ok: .asciz "[VIDEO] DSI VIDEO_MODE PASS\r\n"
+vid_scan_ok: .asciz "[VIDEO] TWO VP2 LINE FLAG EVENTS PASS\r\n"
+vid_irq_ok: .asciz "[VIDEO] DSI IRQ STATUS ZERO\r\n"
+vid_stop_ok: .asciz "[VIDEO] VP2 standby, DSI command mode restored\r\n"
+vid_bad: .asciz "[VIDEO] FAIL "
+vid_refused: .asciz "[VIDEO] PREFLIGHT REFUSED "
+.balign 4
+#endif
 #ifdef MIPI_PANEL_READ_TEST
 .balign 4
 /* DCS GET_POWER_MODE (0x0a), LP and BTA; max return size one byte.
@@ -1383,7 +1638,11 @@ pr_irq_loop:
     cbnz w0, pr_timeout
     adr x0, pr_ok
     bl puts
+#ifdef MIPI_VIDEO_TEST
+    b video_test
+#else
     b panel_read_resume
+#endif
 pr_unexpected:
     adr x0, pr_bad_type
     bl puts
