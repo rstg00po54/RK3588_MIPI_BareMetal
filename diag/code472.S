@@ -83,69 +83,83 @@ hex:
 /* Explicit opt-in cold VOP power experiment. No PHY, DSI, DMA or flash writes.
  * Require the actual observed cold state: domain+memory off, both bus ACK/idle
  * asserted; request bits may be zero (automatic idle) or both asserted.
- * Existing clocks are preserved. No retained-memory reset or rollback here. */
+ * Only the dedicated VOP AXI root mux/divider is changed. No rollback here. */
 pmu_experiment:
     adr x0, pmu_banner
     bl puts
-    /* Check live gate and source selection; only known GPLL/CPLL ACLK path. */
+    /* Verify dedicated VOP root gates and direct ACLK path. */
+    mov w23, #1
     ldr w25, =0xfd7c08d0
     ldr w0, [x25]
     mov w1, #0x30f
     tst w0, w1
     b.ne pmu_refuse
+    mov w23, #2
     ldr w25, =0xfd7c04cc
     ldr w0, [x25]
     tbnz w0, #9, pmu_refuse
-    ldr w25, =0xfd7c04b8
-    ldr w26, [x25]
-    ubfx w0, w26, #5, #3
-    cmp w0, #1
-    b.hi pmu_refuse
-    /* GPLL/CPLL normal, powered, locked; no clock reprogramming. */
+    /* Only accept actual board GPLL=594MHz, normal, powered, locked.
+     * No PLL writes. */
+    mov w23, #3
     ldr w25, =0xfd7c0280
     ldr w1, [x25]
-    cbnz w0, 20f
     ubfx w1, w1, #2, #2
+    cmp w1, #1
+    b.ne pmu_refuse
     ldr w25, =0xfd7c01c0
-    b 21f
-20: ubfx w1, w1, #8, #2
-    ldr w25, =0xfd7c01a0
-21: cmp w1, #1
+    ldr w1, [x25]
+    and w1, w1, #0x3ff
+    cmp w1, #198
     b.ne pmu_refuse
     ldr w1, [x25, #4]
     tbnz w1, #13, pmu_refuse
-    and w1, w1, #63
-    cbz w1, pmu_refuse
+    and w1, w1, #0x1ff
+    cmp w1, #0x82
+    b.ne pmu_refuse
+    ldr w1, [x25, #8]
+    tst w1, #0xffff
+    b.ne pmu_refuse
     ldr w1, [x25, #24]
     tbz w1, #15, pmu_refuse
-    ubfx w0, w26, #12, #2
-    cmp w0, #2
-    b.hi pmu_refuse
+    /* HCLK/PCLK/low ACLK selectors unchanged. Require observed defaults. */
+    mov w23, #4
+    ldr w25, =0xfd7c04b8
+    ldr w0, [x25]
+    and w0, w0, #0x3fff
+    cmp w0, #0x40
+    b.ne pmu_refuse
+    mov w23, #5
     ldr w25, =0xfd8d8150
     ldr w0, [x25]
     tbz w0, #1, pmu_refuse
+    mov w23, #6
     ldr w25, =0xfd8d8290
     ldr w0, [x25]
     tbnz w0, #16, pmu_refuse
+    mov w23, #7
     ldr w25, =0xfd8d81f8
     ldr w0, [x25]
     tbz w0, #25, pmu_refuse
+    mov w23, #8
     ldr w25, =0xfd8d810c
     ldr w0, [x25]
     and w0, w0, #0x6000
     cbz w0, 22f
     cmp w0, #0x6000
     b.ne pmu_refuse
-22: ldr w25, =0xfd8d8118
+22: mov w23, #9
+    ldr w25, =0xfd8d8118
     ldr w0, [x25]
     and w0, w0, #0x6000
     cmp w0, #0x6000
     b.ne pmu_refuse
+    mov w23, #10
     ldr w25, =0xfd8d8120
     ldr w0, [x25]
     and w0, w0, #0x6000
     cmp w0, #0x6000
     b.ne pmu_refuse
+    mov w23, #11
     mrs x27, cntfrq_el0
     mov x0, #100
     udiv x27, x27, x0
@@ -161,7 +175,19 @@ pmu_experiment:
     subs w1, w1, #1
     b.ne 23b
     b pmu_refuse
-24: adr x0, pmu_power
+24: adr x0, pmu_clock
+    bl puts
+    /* Exclusive VOP cold domain: select GPLL /3 (198MHz).
+     * Only bits7:0 of CLKSEL110; leave other clock fields intact. */
+    ldr w25, =0xfd7c04b8
+    ldr w0, =0x00ff0002
+    str w0, [x25]
+    dsb sy
+    ldr w1, [x25]
+    and w0, w1, #0xff
+    cmp w0, #2
+    b.ne pmu_timeout
+    adr x0, pmu_power
     bl puts
     ldr w25, =0xfd8d8150
     mov w0, #0x20000
@@ -198,6 +224,11 @@ pmu_experiment:
     b pmu_after
 pmu_refuse:
     adr x0, pmu_bad
+    bl puts
+    mov w0, w23
+    mov w1, #2
+    bl hex
+    adr x0, newline
     bl puts
     b pmu_after
 pmu_timeout:
@@ -241,11 +272,12 @@ pmu_poll:
 26: mov w0, #0
     ret
 pmu_banner: .asciz "[PMU-TEST] cold-only preflight\r\n"
+pmu_clock: .asciz "[PMU-TEST] ACLK GPLL/3 198MHz\r\n"
 pmu_power: .asciz "[PMU-TEST] POWER request\r\n"
 pmu_mem: .asciz "[PMU-TEST] MEMORY wait\r\n"
 pmu_idle: .asciz "[PMU-TEST] IDLE release\r\n"
 pmu_ok: .asciz "[PMU-TEST] repair, memory and idle polls PASS\r\n"
-pmu_bad: .asciz "[PMU-TEST] REFUSED; no PMU writes\r\n"
+pmu_bad: .asciz "[PMU-TEST] REFUSED; no writes; check=0x"
 pmu_fail: .asciz "[PMU-TEST] TIMEOUT "
 pmu_after_msg: .asciz "[PMU-TEST] final snapshot\r\n"
 .balign 4
