@@ -5,9 +5,10 @@
 #include "display_mmio.h"
 #include "display_pll_grf.h"
 #include "vop_pmu.h"
+#include "vop_mmu.h"
 enum rk_board_stage { RK_BOARD_NONE, RK_BOARD_CLAIM, RK_BOARD_PLL,
  RK_BOARD_ROOTS, RK_BOARD_PMU, RK_BOARD_LINK, RK_BOARD_PREFLIGHT,
- RK_BOARD_DPHY_GRF, RK_BOARD_VOP, RK_BOARD_PIPELINE, RK_BOARD_RUNNING };
+ RK_BOARD_DPHY_GRF, RK_BOARD_VOP, RK_BOARD_MMU, RK_BOARD_PIPELINE, RK_BOARD_RUNNING };
 struct rk_board_ops {
  void *ctx;
  int (*read32)(void *,uintptr_t,uint32_t *);
@@ -16,8 +17,9 @@ struct rk_board_ops {
  /* Verify exclusive ownership, RAM mapping, panel wiring, stable root
     clocks/rates, QoS and no active DMA; no display MMIO before power-on. */
  int (*claim)(void *,const struct display_config *);
- /* After clocks and resets verified: configure MMU bypass, VOP standby,
-    other planes disabled, RGB888 output/polarity. */
+ /* After clocks and resets verified: configure VOP standby, other planes disabled, RGB888 output/polarity.
+    Must independently confirm all scanout/writeback DMA stopped; MMU paging
+    is checked and disabled by the adapter after this callback. */
  int (*prepare_vop)(void *,const struct display_config *);
  int (*panel_power)(void *,int);
  int (*backlight)(void *,int);
@@ -32,6 +34,7 @@ struct rk3588_board {
  struct display_mmio mmio;
  struct display_cru_io cru;
  struct vop_pmu_result pmu;
+ struct vop_mmu_snapshot mmu;
  struct rk_display_snapshot snapshot;
  struct display_pll_rates rates;
  struct display_config config;
