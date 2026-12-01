@@ -3,7 +3,7 @@ CC = $(CROSS_COMPILE)gcc
 LD = $(CROSS_COMPILE)ld
 OBJCOPY = $(CROSS_COMPILE)objcopy
 CFLAGS = -std=c11 -Wall -Wextra -Werror -ffreestanding -fno-builtin -fno-stack-protector -fno-pie -fno-pic -fno-asynchronous-unwind-tables -fno-unwind-tables -mgeneral-regs-only -O2
-.PHONY: all clean code472
+.PHONY: all clean code472 code472-pmu
 all:
 	@test -n "$(LOAD_ADDR)" -a -n "$(UART_BASE)" || { echo "Set verified LOAD_ADDR and UART_BASE explicitly"; exit 1; }
 	mkdir -p build
@@ -16,5 +16,10 @@ code472:
 	$(CC) -c code472.S -o build/code472.o
 	$(LD) -Ttext=0 --entry=_start build/code472.o -o build/code472.elf
 	$(OBJCOPY) -O binary -j .text build/code472.elf build/code472.bin
+code472-pmu:
+	mkdir -p build/pmu
+	$(CC) -DMIPI_PMU_TEST -c code472.S -o build/pmu/code472.o
+	$(LD) -Ttext=0 --entry=_start build/pmu/code472.o -o build/pmu/code472.elf
+	$(OBJCOPY) -O binary -j .text build/pmu/code472.elf build/pmu/code472.bin
 clean:
 	rm -rf build
