@@ -1565,6 +1565,9 @@ vid_irq_loop:
 #ifdef MIPI_IPI_TEST
 .balign 4
 ipi_gpio_show:
+#ifdef MIPI_FB_TEST
+    b fb_test
+#endif
 #ifdef MIPI_HALF_TEST
     /* Measure a complete frame using two successive line-flag events. */
     add x25, x24, #0xcc
@@ -1706,6 +1709,251 @@ ipi_frame_msg: .asciz "[IPI] FRAME PERIOD us (hex) = "
 ipi_frame_bad_msg: .asciz "[IPI] frame measurement failed\r\n"
 ipi_red_msg: .asciz "[IPI] SOLID RED background 3s\r\n"
 ipi_green_msg: .asciz "[IPI] SOLID GREEN background 3s\r\n"
+#endif
+#ifdef MIPI_FB_TEST
+.balign 4
+/* Cold MaskROM only; no OS or other masters using reserved test area.
+ * ESMART0 has no separately switchable power domain (vendor pd table).
+ * CPU physical 0x10000000..0x107e8fff, XRGB/ARGB8888, 4320 bytes/row.
+ * Do not touch DDR firmware or flash. */
+fb_test:
+    adr x0, fb_banner
+    bl puts
+    mrs x0, sctlr_el3
+    tbnz x0, #0, fb_refuse
+    ldr w25, =0xfdd97e04
+    ldr w1, [x25]
+    cmp w1, #0x18
+    b.ne fb_refuse
+    ldr w25, =0xfdd97f04
+    ldr w1, [x25]
+    cmp w1, #0x18
+    b.ne fb_refuse
+    add x25, x24, #0x1800
+    add x25, x25, #0x10
+    mov w7, #4
+fb_regions_check:
+    ldr w1, [x25]
+    tbnz w1, #0, fb_refuse
+    add x25, x25, #0x30
+    subs w7, w7, #1
+    b.ne fb_regions_check
+    /* Fill four 540x960 quadrants with opaque ARGB8888. */
+    ldr w20, =0x10000000
+    mov x21, x20
+    mov w6, #1920
+fb_row:
+    cmp w6, #960
+    b.ls fb_bottom
+    ldr w7, =0xffff0000
+    ldr w8, =0xff00ff00
+    b fb_fill_left
+fb_bottom:
+    ldr w7, =0xff0000ff
+    ldr w8, =0xffffffff
+fb_fill_left:
+    mov w16, #540
+fb_left:
+    str w7, [x21], #4
+    subs w16, w16, #1
+    b.ne fb_left
+    mov w16, #540
+fb_right:
+    str w8, [x21], #4
+    subs w16, w16, #1
+    b.ne fb_right
+    subs w6, w6, #1
+    b.ne fb_row
+    /* Clean whole framebuffer to point of coherency; MMU off preflight. */
+    mrs x0, ctr_el0
+    ubfx x0, x0, #16, #4
+    mov x6, #4
+    lsl x6, x6, x0
+    mov x7, x20
+fb_clean:
+    dc cvac, x7
+    add x7, x7, x6
+    cmp x7, x21
+    b.lo fb_clean
+    dsb sy
+    ldr w0, [x20]
+    ldr w1, =0xffff0000
+    cmp w0, w1
+    b.ne fb_refuse
+    ldr w0, [x21, #-4]
+    cmn w0, #1
+    b.ne fb_refuse
+    adr x0, fb_mem_ok
+    bl puts
+    /* Program one opaque layer while all other regions stay disabled. */
+    adr x20, fb_regs
+    adr x21, fb_regs_end
+fb_config:
+    ldr w6, [x20], #4
+    ldr w7, [x20], #4
+    ldr w8, [x20], #4
+    add x25, x24, x6
+    ldr w0, [x25]
+    bic w0, w0, w7
+    orr w0, w0, w8
+    str w0, [x25]
+    cmp x20, x21
+    b.lo fb_config
+    ldr w0, =0x48004
+    str w0, [x24]
+    dsb sy
+    mov x25, x24
+    mov w26, #4
+    mov w28, #0
+    lsl x27, x27, #3
+    bl pmu_poll
+    lsr x27, x27, #3
+    cbnz w0, fb_disable
+    adr x20, fb_regs
+    adr x21, fb_regs_end
+fb_verify:
+    ldr w6, [x20], #4
+    ldr w7, [x20], #4
+    ldr w8, [x20], #4
+    add x25, x24, x6
+    ldr w1, [x25]
+    and w0, w1, w7
+    cmp w0, w8
+    b.ne fb_bad
+    cmp x20, x21
+    b.lo fb_verify
+    adr x0, fb_cfg_ok
+    bl puts
+    ldr w0, [x24, #0x1810]
+    orr w0, w0, #1
+    str w0, [x24, #0x1810]
+    ldr w0, =0x48004
+    str w0, [x24]
+    dsb sy
+    mov x25, x24
+    mov w26, #4
+    mov w28, #0
+    lsl x27, x27, #3
+    bl pmu_poll
+    lsr x27, x27, #3
+    cbnz w0, fb_disable
+    add x25, x24, #0x1800
+    add x25, x25, #0x10
+    ldr w1, [x25]
+    tbz w1, #0, fb_bad
+    ldr w25, =0xfec20070
+    ldr w1, [x25]
+    tbz w1, #16, fb_bad
+    ldr w25, =0xfec20000
+    mov w0, #0x40004
+    str w0, [x25]
+    dsb sy
+    adr x0, fb_show
+    bl puts
+    mov w23, #120
+fb_hold:
+    mov x0, #50
+    bl pg_wait_ms
+    cbnz w0, fb_disable
+    ldr w25, =0xfdd97e04
+    ldr w1, [x25]
+    cmp w1, #0x18
+    /* During DMA idle bit can be clear; reject paging, fault, stall. */
+    tst w1, #7
+    b.ne fb_bad
+    ldr w25, =0xfdd97f04
+    ldr w1, [x25]
+    tst w1, #7
+    b.ne fb_bad
+    adr x6, panel_irq_offsets
+    mov w7, #8
+fb_irq:
+    ldr w8, [x6], #4
+    add x25, x17, x8
+    ldr w1, [x25]
+    cbnz w1, fb_bad
+    subs w7, w7, #1
+    b.ne fb_irq
+    subs w23, w23, #1
+    b.ne fb_hold
+    adr x0, fb_done
+    bl puts
+    b fb_disable
+fb_bad:
+    mov w16, w1
+    adr x0, fb_bad_msg
+    bl puts
+    mov x0, x25
+    mov w1, #8
+    bl hex
+    adr x0, equals
+    bl puts
+    mov w0, w16
+    mov w1, #8
+    bl hex
+    adr x0, newline
+    bl puts
+fb_disable:
+    ldr w25, =0xfec20000
+    mov w0, #0x40000
+    str w0, [x25]
+    ldr w0, [x24, #0x1810]
+    bic w0, w0, #1
+    str w0, [x24, #0x1810]
+    ldr w0, =0x48004
+    str w0, [x24]
+    dsb sy
+    mov x25, x24
+    mov w26, #4
+    mov w28, #0
+    lsl x27, x27, #3
+    bl pmu_poll
+    lsr x27, x27, #3
+    cbnz w0, fb_disable_bad
+    ldr w1, [x24, #0x1810]
+    tbnz w1, #0, fb_disable_bad
+    mov x0, #40
+    bl pg_wait_ms
+    adr x0, fb_off
+    bl puts
+    b vid_stop
+fb_disable_bad:
+    adr x0, fb_off_bad
+    bl puts
+    b vid_stop
+fb_refuse:
+    adr x0, fb_refused
+    bl puts
+    b vid_stop
+.balign 4
+fb_regs:
+    .word 0x604,0xf,0x2
+    .word 0x608,0x300ffff,0x2007088
+    .word 0x6e8,0xff000000,0x26000000
+    .word 0x6f8,0xff,0x17
+    .word 0xe30,0xffffffff,0x241000a
+    .word 0xe08,0x3,0x0
+    .word 0x1800,0x2,0x0
+    .word 0x1804,0x8001f1f0,0xb0a0
+    .word 0x1808,0x2,0x0
+    .word 0x1810,0x70533f,0x0
+    .word 0x1830,0x33,0x0
+    .word 0x181c,0xffffffff,0x438
+    .word 0x1814,0xffffffff,0x10000000
+    .word 0x1820,0xffffffff,0x77f0437
+    .word 0x1824,0xffffffff,0x77f0437
+    .word 0x1828,0xffffffff,0x0
+fb_regs_end:
+fb_banner: .asciz "[FB] ESMART0 DDR framebuffer 1080x1920 at 10000000\r\n"
+fb_mem_ok: .asciz "[FB] CPU fill and cache clean PASS\r\n"
+fb_cfg_ok: .asciz "[FB] ESMART0 register readback PASS\r\n"
+fb_show: .asciz "[FB] DMA ENABLED; observe four color quadrants 6s\r\n"
+fb_done: .asciz "[FB] 6s completed; DSI IRQ/MMU fault checks PASS\r\n"
+fb_off: .asciz "[FB] region disabled; GPIO OFF\r\n"
+fb_off_bad: .asciz "[FB] region disable not confirmed; power cycle required\r\n"
+fb_refused: .asciz "[FB] cold preflight or memory check refused\r\n"
+fb_bad_msg: .asciz "[FB] FAIL "
+.balign 4
 #endif
 ipi_latched_msg: .asciz "[IPI] active VP2 colorbar latched\r\n"
 ipi_show_msg: .asciz "[IPI] GPIO ON; vertical bars 5s\r\n"
