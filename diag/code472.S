@@ -359,10 +359,225 @@ probe_start:
 probe_finished:
     adr x0, probe_ok
     bl puts
+#ifdef MIPI_PANEL_GPIO_TEST
+    b panel_gpio_test
+#endif
 #ifdef MIPI_PLL_TEST
     b phy_pll_test
 #else
     b pmu_after
+#endif
+#ifdef MIPI_PANEL_GPIO_TEST
+/* Board-specific: LubanCat-4IO EBF410125 DSI0. Confirm hardware before use.
+ * No PHY/DSI transmission, no VOP scanout. Backlight GPIO held low.
+ * GPIO v2 split hiword masks and RK3588 IOC mux only. */
+.balign 4
+panel_gpio_test:
+    adr x0, pg_banner
+    bl puts
+    ldr w25, =0xfd7f0814
+    ldr w1, [x25]
+    tbnz w1, #5, pg_refuse
+    ldr w25, =0xfd7c0840
+    ldr w1, [x25]
+    tbnz w1, #14, pg_refuse
+    ldr w25, =0xfd8a0078
+    ldr w1, [x25]
+    ldr w0, =0x01000c2b
+    cmp w1, w0
+    b.eq pg_gpio1
+    ldr w0, =0x0101157c
+    cmp w1, w0
+    b.eq pg_gpio1
+    ldr w0, =0x010219c8
+    cmp w1, w0
+    b.ne pg_refuse
+pg_gpio1:
+    ldr w25, =0xfec20078
+    ldr w1, [x25]
+    ldr w0, =0x01000c2b
+    cmp w1, w0
+    b.eq pg_config
+    ldr w0, =0x0101157c
+    cmp w1, w0
+    b.eq pg_config
+    ldr w0, =0x010219c8
+    cmp w1, w0
+    b.ne pg_refuse
+pg_config:
+    adr x0, pg_dark_msg
+    bl puts
+    /* GPIO1_A2 PWM0 M2 -> GPIO low: latch then direction then mux. */
+    ldr w25, =0xfec20000
+    ldr w0, =0x00040000
+    str w0, [x25]
+    ldr w0, =0x00040004
+    str w0, [x25, #8]
+    dsb sy
+    ldr w25, =0xfd5f8020
+    ldr w0, =0x0f000000
+    str w0, [x25]
+    dsb sy
+    ldr w1, [x25]
+    tst w1, #0xf00
+    b.ne pg_refuse
+    ldr w25, =0xfec20008
+    ldr w1, [x25]
+    tbz w1, #2, pg_refuse
+    ldr w25, =0xfec20070
+    ldr w1, [x25]
+    tbnz w1, #2, pg_refuse
+    /* GPIO0_B7 reset active low. PMU2 mux and BUS mux. */
+    adr x0, pg_reset_msg
+    bl puts
+    ldr w25, =0xfd8a0000
+    ldr w0, =0x80000000
+    str w0, [x25]
+    ldr w0, =0x80008000
+    str w0, [x25, #8]
+    dsb sy
+    ldr w25, =0xfd5f4000
+    ldr w0, =0xf0000000
+    str w0, [x25]
+    dsb sy
+    ldr w1, [x25]
+    tst w1, #0xf000
+    b.ne pg_refuse
+    ldr w25, =0xfd5f800c
+    str w0, [x25]
+    dsb sy
+    ldr w1, [x25]
+    tst w1, #0xf000
+    b.ne pg_refuse
+    ldr w25, =0xfd8a0008
+    ldr w1, [x25]
+    tbz w1, #15, pg_refuse
+    ldr w25, =0xfd8a0070
+    ldr w1, [x25]
+    tbnz w1, #15, pg_refuse
+    /* GPIO1_C0 active-high panel switch. High half of GPIO DR/DDR. */
+    adr x0, pg_power_msg
+    bl puts
+    ldr w25, =0xfec20004
+    mov w0, #0x10000
+    str w0, [x25]
+    ldr w0, =0x00010001
+    str w0, [x25, #8]
+    dsb sy
+    ldr w25, =0xfd5f8030
+    mov w0, #0xf0000
+    str w0, [x25]
+    dsb sy
+    ldr w1, [x25]
+    tst w1, #0xf
+    b.ne pg_refuse
+    ldr w25, =0xfec2000c
+    ldr w1, [x25]
+    tbz w1, #0, pg_refuse
+    ldr w25, =0xfec20070
+    ldr w1, [x25]
+    tbnz w1, #16, pg_refuse
+    /* Power-off interval then enable; reset already asserted. */
+    mov x0, #20
+    bl pg_wait_ms
+    cbnz w0, pg_cleanup
+    ldr w25, =0xfec20004
+    ldr w0, =0x00010001
+    str w0, [x25]
+    dsb sy
+    ldr w25, =0xfec20070
+    ldr w1, [x25]
+    tbz w1, #16, pg_fail
+    mov x0, #16
+    bl pg_wait_ms
+    cbnz w0, pg_cleanup
+    ldr w25, =0xfd8a0000
+    ldr w0, =0x80008000
+    str w0, [x25]
+    dsb sy
+    ldr w25, =0xfd8a0070
+    ldr w1, [x25]
+    tbz w1, #15, pg_fail
+    mov x0, #50
+    bl pg_wait_ms
+    cbnz w0, pg_cleanup
+    adr x0, pg_ok
+    bl puts
+    b pg_cleanup
+pg_fail:
+    adr x0, pg_bad
+    bl puts
+    b pg_cleanup
+pg_refuse:
+    mov w16, w1
+    adr x0, pg_refused
+    bl puts
+    mov x0, x25
+    mov w1, #8
+    bl hex
+    adr x0, equals
+    bl puts
+    mov w0, w16
+    mov w1, #8
+    bl hex
+    adr x0, newline
+    bl puts
+    b pmu_after
+pg_cleanup:
+    /* Assert reset, turn off panel switch, keep backlight low. */
+    ldr w25, =0xfd8a0000
+    ldr w0, =0x80000000
+    str w0, [x25]
+    ldr w25, =0xfec20004
+    mov w0, #0x10000
+    str w0, [x25]
+    dsb sy
+    ldr w25, =0xfd8a0070
+    ldr w1, [x25]
+    tbnz w1, #15, pg_off_fail
+    ldr w25, =0xfec20070
+    ldr w1, [x25]
+    ldr w0, =0x10004
+    tst w1, w0
+    b.ne pg_off_fail
+    adr x0, pg_off
+    bl puts
+    b pmu_after
+pg_off_fail:
+    adr x0, pg_off_bad
+    bl puts
+    b pmu_after
+/* Wait x0 milliseconds, bounded counter loop. x27=10ms ticks. */
+pg_wait_ms:
+    mul x4, x0, x27
+    mov x0, #10
+    udiv x4, x4, x0
+    isb
+    mrs x3, cntpct_el0
+    mov w5, #0x1000000
+pg_wait_loop:
+    isb
+    mrs x2, cntpct_el0
+    sub x2, x2, x3
+    cmp x2, x4
+    b.hs pg_wait_ok
+    subs w5, w5, #1
+    b.ne pg_wait_loop
+    mov w0, #1
+    ret
+pg_wait_ok:
+    mov w0, #0
+    ret
+pg_banner: .asciz "[PANEL-GPIO] LubanCat-4IO DSI0 only; no DSI traffic\r\n"
+pg_dark_msg: .asciz "[PANEL-GPIO] backlight GPIO1_A2 low\r\n"
+pg_reset_msg: .asciz "[PANEL-GPIO] GPIO0_B7 reset asserted\r\n"
+pg_power_msg: .asciz "[PANEL-GPIO] GPIO1_C0 power cycle and reset timing\r\n"
+pg_ok: .asciz "[PANEL-GPIO] POWER/RESET GPIO READBACK PASS\r\n"
+pg_bad: .asciz "[PANEL-GPIO] POWER/RESET READBACK FAILED\r\n"
+pg_refused: .asciz "[PANEL-GPIO] REFUSED at "
+pg_off: .asciz "[PANEL-GPIO] panel off, reset asserted, backlight low\r\n"
+pg_off_bad: .asciz "[PANEL-GPIO] SHUTDOWN READBACK FAILED; power cycle\r\n"
+.balign 4
 #endif
 #ifdef MIPI_PLL_TEST
 /* Isolated DCPHY0 PLL-only experiment, no lane enable or panel traffic.
