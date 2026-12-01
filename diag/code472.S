@@ -1578,6 +1578,52 @@ vid_stop_timeout:
 bl_test:
     adr x0, bl_banner
     bl puts
+#ifdef MIPI_BACKLIGHT_DIAG
+    /* Confirm the already configured GPIO mode and direction before
+     * driving the vendor PWM input continuously high (100% duty).
+     * This is an optical isolation test, not a PWM configuration. */
+    ldr w25, =0xfd5f8020
+    ldr w1, [x25]
+    tst w1, #0xf00
+    b.ne bl_refuse
+    ldr w25, =0xfec20008
+    ldr w1, [x25]
+    tbz w1, #2, bl_refuse
+    ldr w25, =0xfec20070
+    ldr w1, [x25]
+    ldr w0, =0x10004
+    and w0, w0, w1
+    cmp w0, #0x10000
+    b.ne bl_refuse
+    ldr w25, =0xfec20000
+    ldr w0, =0x00040004
+    str w0, [x25]
+    dsb sy
+    ldr w25, =0xfec20070
+    ldr w1, [x25]
+    tbz w1, #2, bl_gpio_bad
+    adr x0, bl_gpio_on
+    bl puts
+    mov w23, #40
+bl_gpio_hold:
+    mov x0, #50
+    bl pg_wait_ms
+    cbnz w0, bl_gpio_bad
+    subs w23, w23, #1
+    b.ne bl_gpio_hold
+    ldr w25, =0xfec20000
+    mov w0, #0x40000
+    str w0, [x25]
+    dsb sy
+    ldr w25, =0xfec20070
+    ldr w1, [x25]
+    tbnz w1, #2, bl_gpio_bad
+    adr x0, bl_gpio_off
+    bl puts
+    mov x0, #500
+    bl pg_wait_ms
+    cbnz w0, vid_stop
+#endif
     ldr w25, =0xfd7f0804
     ldr w0, =0x30000000
     str w0, [x25]
@@ -1606,14 +1652,22 @@ bl_check_pwm:
     str w0, [x25, #0xc]
     mov w0, #600
     str w0, [x25, #4]
+#ifdef MIPI_BACKLIGHT_DIAG
+    mov w0, #450
+#else
     mov w0, #150
+#endif
     str w0, [x25, #8]
     dsb sy
     ldr w1, [x25, #4]
     cmp w1, #600
     b.ne bl_refuse
     ldr w1, [x25, #8]
+#ifdef MIPI_BACKLIGHT_DIAG
+    cmp w1, #450
+#else
     cmp w1, #150
+#endif
     b.ne bl_refuse
     mov w0, #0xb
     str w0, [x25, #0xc]
@@ -1621,6 +1675,34 @@ bl_check_pwm:
     ldr w1, [x25, #0xc]
     cmp w1, #0xb
     b.ne bl_off
+#ifdef MIPI_BACKLIGHT_DIAG
+    /* Counter register offset 0: prove actual clock activity before mux. */
+    ldr w6, [x25]
+    mov w7, #0x10000
+bl_counter_loop:
+    ldr w1, [x25]
+    cmp w1, w6
+    b.ne bl_counter_ok
+    subs w7, w7, #1
+    b.ne bl_counter_loop
+    adr x0, bl_counter_bad
+    bl puts
+    b bl_off
+bl_counter_ok:
+    mov w16, w1
+    adr x0, bl_counter_msg
+    bl puts
+    mov w0, w6
+    mov w1, #8
+    bl hex
+    adr x0, equals
+    bl puts
+    mov w0, w16
+    mov w1, #8
+    bl hex
+    adr x0, newline
+    bl puts
+#endif
     /* PWM0 M2 mux GPIO1_A2 function 11. */
     ldr w25, =0xfd5f8020
     ldr w0, =0x0f000b00
@@ -1630,6 +1712,33 @@ bl_check_pwm:
     and w0, w1, #0xf00
     cmp w0, #0xb00
     b.ne bl_off
+#ifdef MIPI_BACKLIGHT_DIAG
+    /* Sample GPIO external input after mux: informational only, the
+     * GPIO input path may not reflect peripheral output on all pads. */
+    ldr w25, =0xfec20070
+    mov w6, #0
+    mov w7, #0x1000
+bl_pin_sample:
+    ldr w1, [x25]
+    tbz w1, #2, bl_sample_low
+    orr w6, w6, #2
+    b bl_sample_next
+bl_sample_low:
+    orr w6, w6, #1
+bl_sample_next:
+    cmp w6, #3
+    b.eq bl_pin_done
+    subs w7, w7, #1
+    b.ne bl_pin_sample
+bl_pin_done:
+    adr x0, bl_pin_msg
+    bl puts
+    mov w0, w6
+    mov w1, #2
+    bl hex
+    adr x0, newline
+    bl puts
+#endif
     adr x0, bl_on_msg
     bl puts
     mov w23, #100
@@ -1711,7 +1820,29 @@ bl_refuse:
     adr x0, newline
     bl puts
     b vid_stop
+#ifdef MIPI_BACKLIGHT_DIAG
+.balign 4
+bl_gpio_bad:
+    ldr w25, =0xfec20000
+    mov w0, #0x40000
+    str w0, [x25]
+    dsb sy
+    adr x0, bl_gpio_bad_msg
+    bl puts
+    b vid_stop
+bl_gpio_on: .asciz "[BACKLIGHT-DIAG] GPIO HIGH 2s; OBSERVE SCREEN NOW\r\n"
+bl_gpio_off: .asciz "[BACKLIGHT-DIAG] GPIO LOW; next PWM test\r\n"
+bl_gpio_bad_msg: .asciz "[BACKLIGHT-DIAG] GPIO test failed; forced low\r\n"
+bl_counter_bad: .asciz "[BACKLIGHT-DIAG] PWM COUNTER NOT CHANGING\r\n"
+bl_counter_msg: .asciz "[BACKLIGHT-DIAG] PWM COUNTER CHANGES "
+bl_pin_msg: .asciz "[BACKLIGHT-DIAG] GPIO pad sample mask (1=low,2=high): "
+.balign 4
+#endif
+#ifdef MIPI_BACKLIGHT_DIAG
+bl_banner: .asciz "[BACKLIGHT] GPIO 2s then PWM0 40kHz 75 percent 5s\r\n"
+#else
 bl_banner: .asciz "[BACKLIGHT] PWM0 40kHz 25 percent, 5s colorbar test\r\n"
+#endif
 bl_on_msg: .asciz "[BACKLIGHT] ON; OBSERVE SCREEN NOW\r\n"
 bl_hold_ok: .asciz "[BACKLIGHT] 5s completed; DSI IRQ STATUS ZERO\r\n"
 bl_off_msg: .asciz "[BACKLIGHT] OFF; GPIO low readback PASS\r\n"
