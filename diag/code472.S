@@ -1575,6 +1575,59 @@ vid_stop_timeout:
  * GPIO1_A2 remains low until PWM configuration readback succeeds.
  * Check PWM0..3 not running before changing the shared clock selector.
  * No window DMA, no GPIO power changes, no flash. */
+#ifdef MIPI_BACKLIGHT_DIAG
+.balign 4
+bl_command_gpio:
+    ldr w25, =0xfd5f8020
+    ldr w1, [x25]
+    tst w1, #0xf00
+    b.ne bl_command_skip
+    ldr w25, =0xfec20008
+    ldr w1, [x25]
+    tbz w1, #2, bl_command_skip
+    ldr w25, =0xfec20070
+    ldr w1, [x25]
+    ldr w0, =0x10004
+    and w0, w0, w1
+    cmp w0, #0x10000
+    b.ne bl_command_skip
+    ldr w25, =0xfec20000
+    ldr w0, =0x00040004
+    str w0, [x25]
+    dsb sy
+    adr x0, bl_command_msg
+    bl puts
+    mov w23, #60
+bl_command_hold:
+    ldr w25, =0xfec20070
+    ldr w1, [x25]
+    ldr w0, =0x10004
+    and w1, w1, w0
+    cmp w1, w0
+    b.ne bl_command_off
+    mov x0, #50
+    bl pg_wait_ms
+    cbnz w0, bl_command_off
+    subs w23, w23, #1
+    b.ne bl_command_hold
+bl_command_off:
+    ldr w25, =0xfec20000
+    mov w0, #0x40000
+    str w0, [x25]
+    dsb sy
+    adr x0, bl_command_off_msg
+    bl puts
+    mov w22, #19
+    b bl_command_resume
+bl_command_skip:
+    adr x0, bl_command_skip_msg
+    bl puts
+    b host_stop
+bl_command_msg: .asciz "[BACKLIGHT-A] COMMAND MODE GPIO HIGH 3s; observe backlight\r\n"
+bl_command_off_msg: .asciz "[BACKLIGHT-A] GPIO LOW; starting video\r\n"
+bl_command_skip_msg: .asciz "[BACKLIGHT-A] GPIO preflight refused\r\n"
+.balign 4
+#endif
 bl_test:
     adr x0, bl_banner
     bl puts
@@ -1604,7 +1657,7 @@ bl_test:
     tbz w1, #2, bl_gpio_bad
     adr x0, bl_gpio_on
     bl puts
-    mov w23, #160
+    mov w23, #60
 bl_gpio_hold:
     mov x0, #50
     bl pg_wait_ms
@@ -1647,12 +1700,22 @@ bl_check_pwm:
     subs w7, w7, #1
     b.ne bl_check_pwm
     ldr w25, =0xfd7f0308
+#ifdef MIPI_BACKLIGHT_DIAG
+    /* Select nominal 100MHz PMU parent instead of the failed 24MHz.
+     * No shared parent rate or gate changes. */
+    ldr w0, =0x06000000
+#else
     ldr w0, =0x06000400
+#endif
     str w0, [x25]
     dsb sy
     ldr w1, [x25]
     and w0, w1, #0x600
+#ifdef MIPI_BACKLIGHT_DIAG
+    cmp w0, #0
+#else
     cmp w0, #0x400
+#endif
     b.ne bl_refuse
     ldr w25, =0xfd8b0000
 #ifdef MIPI_BACKLIGHT_DIAG
@@ -1662,21 +1725,29 @@ bl_check_pwm:
     mov w0, #0xa
 #endif
     str w0, [x25, #0xc]
+#ifdef MIPI_BACKLIGHT_DIAG
+    mov w0, #2500
+#else
     mov w0, #600
+#endif
     str w0, [x25, #4]
 #ifdef MIPI_BACKLIGHT_DIAG
-    mov w0, #450
+    mov w0, #1875
 #else
     mov w0, #150
 #endif
     str w0, [x25, #8]
     dsb sy
     ldr w1, [x25, #4]
+#ifdef MIPI_BACKLIGHT_DIAG
+    cmp w1, #2500
+#else
     cmp w1, #600
+#endif
     b.ne bl_refuse
     ldr w1, [x25, #8]
 #ifdef MIPI_BACKLIGHT_DIAG
-    cmp w1, #450
+    cmp w1, #1875
 #else
     cmp w1, #150
 #endif
@@ -1874,7 +1945,7 @@ bl_gpio_bad:
     adr x0, bl_gpio_bad_msg
     bl puts
     b vid_stop
-bl_gpio_on: .asciz "[BACKLIGHT-DIAG] GPIO HIGH 8s; OBSERVE SCREEN NOW\r\n"
+bl_gpio_on: .asciz "[BACKLIGHT-DIAG] VIDEO MODE GPIO HIGH 3s; OBSERVE SCREEN NOW\r\n"
 bl_gpio_off: .asciz "[BACKLIGHT-DIAG] GPIO LOW; next PWM test\r\n"
 bl_gpio_bad_msg: .asciz "[BACKLIGHT-DIAG] GPIO test failed; forced low\r\n"
 bl_counter_bad: .asciz "[BACKLIGHT-DIAG] PWM COUNTER NOT CHANGING: "
@@ -1887,7 +1958,7 @@ bl_pin_msg: .asciz "[BACKLIGHT-DIAG] GPIO pad sample mask (1=low,2=high): "
 .balign 4
 #endif
 #ifdef MIPI_BACKLIGHT_DIAG
-bl_banner: .asciz "[BACKLIGHT] GPIO 8s then PWM0 40kHz 75 percent 5s\r\n"
+bl_banner: .asciz "[BACKLIGHT] GPIO 3s then PWM0 nominal 100MHz parent, 40kHz 75 percent 5s\r\n"
 #else
 bl_banner: .asciz "[BACKLIGHT] PWM0 40kHz 25 percent, 5s colorbar test\r\n"
 #endif
@@ -2049,6 +2120,11 @@ pr_irq_loop:
     cbnz w0, pr_timeout
     adr x0, pr_ok
     bl puts
+#ifdef MIPI_BACKLIGHT_DIAG
+    /* Isolate backlight from VP2/video before the next stage. */
+    b bl_command_gpio
+bl_command_resume:
+#endif
 #ifdef MIPI_VIDEO_TEST
     b video_test
 #else
