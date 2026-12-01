@@ -3,7 +3,7 @@ CC = $(CROSS_COMPILE)gcc
 HOSTCC ?= cc
 CFLAGS = -std=c11 -Wall -Wextra -Werror -ffreestanding -fno-builtin -O2 -Iinclude
 .PHONY: all clean test
-all: build/dsi_probe.o build/dsi2_core.o build/dcphy.o build/dcphy_tx.o build/dsi2_uboot_plan.o build/dsi2_host.o build/rk3588_display_platform.o build/vop2_video_plan.o build/esmart0.o build/display_pipeline.o
+all: build/dsi_probe.o build/dsi2_core.o build/dcphy.o build/dcphy_tx.o build/dsi2_uboot_plan.o build/dsi2_host.o build/rk3588_display_platform.o build/vop2_video_plan.o build/esmart0.o build/display_pipeline.o build/display_mmio.o build/aarch64_runtime.o
 build/%.o: src/%.c $(wildcard include/*.h)
 	mkdir -p build
 	$(CC) $(CFLAGS) -c $< -o $@
