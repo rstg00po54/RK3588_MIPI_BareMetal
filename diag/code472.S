@@ -1496,7 +1496,11 @@ vid_irq_loop:
     b.ne vid_irq_loop
     adr x0, vid_irq_ok
     bl puts
+#ifdef MIPI_BACKLIGHT_TEST
+    b bl_test
+#else
     b vid_stop
+#endif
 vid_fail:
     mov w16, w1
     adr x0, vid_bad
@@ -1521,10 +1525,9 @@ vid_stop:
     dsb sy
     mov x0, #20
     bl pg_wait_ms
-    str wzr, [x24, #0x28]
-    str wzr, [x24, #0xe08]
-    ldr w0, =0x48004
-    str w0, [x24]
+    /* Vendor dw_mipi_dsi2_disable(): clear max pixel packet before CMD.
+     * Keep interface connected until the command-mode transition. */
+    str wzr, [x17, #0x344]
     dsb sy
     mov w0, #2
     str w0, [x17, #0x18]
@@ -1535,7 +1538,12 @@ vid_stop:
     lsl x27, x27, #1
     bl pmu_poll
     lsr x27, x27, #1
-    cbnz w0, host_stop
+    cbnz w0, vid_stop_timeout
+    str wzr, [x24, #0x28]
+    str wzr, [x24, #0xe08]
+    ldr w0, =0x48004
+    str w0, [x24]
+    dsb sy
     mov w0, #0x100000
     str w0, [x17, #0x20c]
     ldr w0, [x17, #0x104]
@@ -1546,6 +1554,172 @@ vid_stop:
     bl puts
     mov w22, #19
     b panel_read_resume
+vid_stop_timeout:
+    mov w16, w1
+    adr x0, vid_stop_bad
+    bl puts
+    mov w0, w16
+    mov w1, #8
+    bl hex
+    adr x0, newline
+    bl puts
+    str wzr, [x24, #0x28]
+    str wzr, [x24, #0xe08]
+    ldr w0, =0x48004
+    str w0, [x24]
+    dsb sy
+    b host_stop
+#ifdef MIPI_BACKLIGHT_TEST
+.balign 4
+/* PWM0 v3, 24MHz, period=600, duty=150 (40kHz, 25%).
+ * GPIO1_A2 remains low until PWM configuration readback succeeds.
+ * Check PWM0..3 not running before changing the shared clock selector.
+ * No window DMA, no GPIO power changes, no flash. */
+bl_test:
+    adr x0, bl_banner
+    bl puts
+    ldr w25, =0xfd7f0804
+    ldr w0, =0x30000000
+    str w0, [x25]
+    dsb sy
+    ldr w1, [x25]
+    tst w1, #0x3000
+    b.ne bl_refuse
+    ldr w25, =0xfd8b000c
+    mov w7, #4
+bl_check_pwm:
+    ldr w1, [x25]
+    tbnz w1, #0, bl_refuse
+    add x25, x25, #0x10
+    subs w7, w7, #1
+    b.ne bl_check_pwm
+    ldr w25, =0xfd7f0308
+    ldr w0, =0x06000400
+    str w0, [x25]
+    dsb sy
+    ldr w1, [x25]
+    and w0, w1, #0x600
+    cmp w0, #0x400
+    b.ne bl_refuse
+    ldr w25, =0xfd8b0000
+    mov w0, #0xa
+    str w0, [x25, #0xc]
+    mov w0, #600
+    str w0, [x25, #4]
+    mov w0, #150
+    str w0, [x25, #8]
+    dsb sy
+    ldr w1, [x25, #4]
+    cmp w1, #600
+    b.ne bl_refuse
+    ldr w1, [x25, #8]
+    cmp w1, #150
+    b.ne bl_refuse
+    mov w0, #0xb
+    str w0, [x25, #0xc]
+    dsb sy
+    ldr w1, [x25, #0xc]
+    cmp w1, #0xb
+    b.ne bl_off
+    /* PWM0 M2 mux GPIO1_A2 function 11. */
+    ldr w25, =0xfd5f8020
+    ldr w0, =0x0f000b00
+    str w0, [x25]
+    dsb sy
+    ldr w1, [x25]
+    and w0, w1, #0xf00
+    cmp w0, #0xb00
+    b.ne bl_off
+    adr x0, bl_on_msg
+    bl puts
+    mov w23, #100
+bl_hold:
+    mov x0, #50
+    bl pg_wait_ms
+    cbnz w0, bl_off
+    /* Abort immediately if any DSI interrupt status is asserted. */
+    adr x6, panel_irq_offsets
+    mov w7, #8
+bl_irq:
+    ldr w8, [x6], #4
+    add x25, x17, x8
+    ldr w1, [x25]
+    cbnz w1, bl_fault
+    subs w7, w7, #1
+    b.ne bl_irq
+    subs w23, w23, #1
+    b.ne bl_hold
+    adr x0, bl_hold_ok
+    bl puts
+    b bl_off
+bl_fault:
+    mov w16, w1
+    adr x0, bl_fault_msg
+    bl puts
+    mov x0, x25
+    mov w1, #8
+    bl hex
+    adr x0, equals
+    bl puts
+    mov w0, w16
+    mov w1, #8
+    bl hex
+    adr x0, newline
+    bl puts
+bl_off:
+    /* Return mux to already configured low GPIO before disabling PWM. */
+    ldr w25, =0xfd5f8020
+    mov w0, #0x0f000000
+    str w0, [x25]
+    dsb sy
+    ldr w1, [x25]
+    tst w1, #0xf00
+    b.ne bl_off_bad
+    ldr w25, =0xfd8b000c
+    mov w0, #0xa
+    str w0, [x25]
+    dsb sy
+    ldr w1, [x25]
+    tbnz w1, #0, bl_off_bad
+    ldr w25, =0xfec20070
+    ldr w1, [x25]
+    tbnz w1, #2, bl_off_bad
+    adr x0, bl_off_msg
+    bl puts
+    b vid_stop
+bl_off_bad:
+    /* Best effort PWM disable even if mux restore failed. */
+    ldr w25, =0xfd8b000c
+    mov w0, #0xa
+    str w0, [x25]
+    dsb sy
+    adr x0, bl_off_bad_msg
+    bl puts
+    b vid_stop
+bl_refuse:
+    mov w16, w1
+    adr x0, bl_refuse_msg
+    bl puts
+    mov x0, x25
+    mov w1, #8
+    bl hex
+    adr x0, equals
+    bl puts
+    mov w0, w16
+    mov w1, #8
+    bl hex
+    adr x0, newline
+    bl puts
+    b vid_stop
+bl_banner: .asciz "[BACKLIGHT] PWM0 40kHz 25 percent, 5s colorbar test\r\n"
+bl_on_msg: .asciz "[BACKLIGHT] ON; OBSERVE SCREEN NOW\r\n"
+bl_hold_ok: .asciz "[BACKLIGHT] 5s completed; DSI IRQ STATUS ZERO\r\n"
+bl_off_msg: .asciz "[BACKLIGHT] OFF; GPIO low readback PASS\r\n"
+bl_off_bad_msg: .asciz "[BACKLIGHT] OFF readback FAILED; power cycle\r\n"
+bl_refuse_msg: .asciz "[BACKLIGHT] REFUSED "
+bl_fault_msg: .asciz "[BACKLIGHT] DSI IRQ "
+.balign 4
+#endif
 vid_refuse:
     mov w16, w1
     adr x0, vid_refused
@@ -1598,6 +1772,7 @@ vid_cfg_ok: .asciz "[VIDEO] VP2 timing readback PASS; DSI IPI configured\r\n"
 vid_mode_ok: .asciz "[VIDEO] DSI VIDEO_MODE PASS\r\n"
 vid_scan_ok: .asciz "[VIDEO] TWO VP2 LINE FLAG EVENTS PASS\r\n"
 vid_irq_ok: .asciz "[VIDEO] DSI IRQ STATUS ZERO\r\n"
+vid_stop_bad: .asciz "[VIDEO] COMMAND_MODE restore timeout, status="
 vid_stop_ok: .asciz "[VIDEO] VP2 standby, DSI command mode restored\r\n"
 vid_bad: .asciz "[VIDEO] FAIL "
 vid_refused: .asciz "[VIDEO] PREFLIGHT REFUSED "
