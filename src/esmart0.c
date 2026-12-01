@@ -41,7 +41,7 @@ int esmart0_make_plan(const struct display_mode *m,const struct esmart0_fb *f,st
  add(&p,0x1804,0x8001f1f0,0x0000b0a0);
  add(&p,0x1808,2,0);
  add(&p,0x1830,0x33,0);
- add(&p,0x1810,0x0070503e,0);
+ add(&p,0x1810,0x0000533e,0);
  add(&p,0x181c,FULL,f->stride_bytes/4);
  add(&p,0x1814,FULL,(uint32_t)f->dma);
  uint32_t wh=((m->height-1)<<16)|(m->width-1);
