@@ -431,6 +431,44 @@ phy_pll_test:
     str w0, [x29, #0x11c]
     str w0, [x29, #0x120]
     dsb sy
+#ifdef MIPI_LANE_TEST
+    /* Vendor 960Mbps table: 38,15,3,59,39,5,52,29,5. */
+    adr x0, lane_cfg_msg
+    bl puts
+    mov w0, #0xf000
+    str w0, [x29, #0x300]
+    mov w0, #0x71bb
+    str w0, [x29, #0x308]
+    mov w0, #0x11d0
+    str w0, [x29, #0x330]
+    mov w0, #0xf26
+    str w0, [x29, #0x334]
+    mov w0, #0x53b
+    str w0, [x29, #0x338]
+    mov w0, #3
+    str w0, [x29, #0x33c]
+    mov w0, #0x1f4
+    str w0, [x29, #0x340]
+    add x25, x29, #0x400
+    mov w26, #4
+lane_timing_loop:
+    mov w0, #0x7100
+    str w0, [x25, #8]
+    mov w0, #0x11d0
+    str w0, [x25, #0x30]
+    mov w0, #0x527
+    str w0, [x25, #0x34]
+    mov w0, #0x534
+    str w0, [x25, #0x38]
+    mov w0, #0x30
+    str w0, [x25, #0x3c]
+    mov w0, #0x1f4
+    str w0, [x25, #0x40]
+    add x25, x25, #0x100
+    subs w26, w26, #1
+    b.ne lane_timing_loop
+    dsb sy
+#endif
     adr x0, pll_enable
     bl puts
     ldr w0, [x29, #0x100]
@@ -447,7 +485,11 @@ phy_pll_test:
     cbnz w23, pll_lock_fail
     adr x0, pll_ok
     bl puts
+#ifdef MIPI_LANE_TEST
+    b lane_enable
+#else
     b pll_disable
+#endif
 pll_lock_fail:
     adr x0, pll_bad
     bl puts
@@ -465,13 +507,149 @@ pll_disable:
     /* Leave master reset asserted, as this is an isolated cold boot.
      * No further PHY start, power-cycle after test. */
     b pmu_after
+#ifdef MIPI_LANE_TEST
+lane_enable:
+    adr x0, lane_enable_msg
+    bl puts
+    /* Vendor order: clock then data 3,2,1,0. */
+    add x25, x29, #0x300
+    mov w0, #0x2000
+    str w0, [x25, #4]
+    ldr w0, [x25]
+    orr w0, w0, #1
+    str w0, [x25]
+    add x25, x29, #0x700
+    mov w26, #4
+lane_enable_loop:
+    mov w0, #0x2000
+    str w0, [x25, #4]
+    ldr w0, [x25]
+    orr w0, w0, #1
+    str w0, [x25]
+    sub x25, x25, #0x100
+    subs w26, w26, #1
+    b.ne lane_enable_loop
+    dsb sy
+    ldr w25, =0xfd7f0a10
+    ldr w0, =0x00080000
+    str w0, [x25]
+    dsb sy
+    ldr w1, [x25]
+    tbnz w1, #3, lane_fail
+    /* Wait 100us based on the confirmed 10ms counter budget. */
+    mov x0, #100
+    udiv x4, x27, x0
+    isb
+    mrs x3, cntpct_el0
+    mov w5, #0x100000
+lane_delay:
+    isb
+    mrs x2, cntpct_el0
+    sub x2, x2, x3
+    cmp x2, x4
+    b.hs lane_check_start
+    subs w5, w5, #1
+    b.ne lane_delay
+    b lane_fail
+lane_check_start:
+    adr x0, lane_check_msg
+    bl puts
+    add x25, x29, #0x300
+    mov w23, #5
+    mov w26, #3
+    mov w28, #3
+lane_check_loop:
+    bl pmu_poll
+    cbnz w0, lane_fail
+    mov w16, w1
+    mov x0, x25
+    mov w1, #8
+    bl hex
+    adr x0, equals
+    bl puts
+    mov w0, w16
+    mov w1, #8
+    bl hex
+    adr x0, newline
+    bl puts
+    add x25, x25, #0x100
+    subs w23, w23, #1
+    b.ne lane_check_loop
+    add x25, x29, #0x140
+    mov w26, #1
+    mov w28, #1
+    bl pmu_poll
+    cbnz w0, lane_fail
+    adr x0, lane_ok_msg
+    bl puts
+    b lane_cleanup
+lane_fail:
+    mov w16, w1
+    adr x0, lane_fail_msg
+    bl puts
+    mov x0, x25
+    mov w1, #8
+    bl hex
+    adr x0, equals
+    bl puts
+    mov w0, w16
+    mov w1, #8
+    bl hex
+    adr x0, newline
+    bl puts
+lane_cleanup:
+    /* Stop lanes first, then assert master reset and disable PLL. */
+    add x25, x29, #0x300
+    mov w26, #5
+lane_disable_loop:
+    ldr w0, [x25]
+    bic w0, w0, #1
+    str w0, [x25]
+    add x25, x25, #0x100
+    subs w26, w26, #1
+    b.ne lane_disable_loop
+    dsb sy
+    ldr w25, =0xfd7f0a10
+    ldr w0, =0x00080008
+    str w0, [x25]
+    dsb sy
+    ldr w1, [x25]
+    tbz w1, #3, lane_cleanup_fail
+    add x25, x29, #0x300
+    mov w26, #5
+lane_verify_off:
+    ldr w1, [x25]
+    tbnz w1, #0, lane_cleanup_fail
+    add x25, x25, #0x100
+    subs w26, w26, #1
+    b.ne lane_verify_off
+    adr x0, lane_off_msg
+    bl puts
+    b pll_disable
+lane_cleanup_fail:
+    adr x0, lane_cleanup_bad
+    bl puts
+    b pll_disable
+lane_cleanup_bad: .asciz "[PHY-LANE] CLEANUP verification FAILED; power cycle required\r\n"
+lane_cfg_msg: .asciz "[PHY-LANE] configure vendor 960Mbps timing\r\n"
+lane_enable_msg: .asciz "[PHY-LANE] enable clock + 4 data lanes, release master reset\r\n"
+lane_check_msg: .asciz "[PHY-LANE] poll PHY_ENABLE and PHY_READY\r\n"
+lane_ok_msg: .asciz "[PHY-LANE] ALL 5 LANES READY; PLL LOCKED\r\n"
+lane_fail_msg: .asciz "[PHY-LANE] READY/RESET TIMEOUT "
+lane_off_msg: .asciz "[PHY-LANE] lane enables cleared; master reset asserted\r\n"
+.balign 4
+#endif
 pll_banner: .asciz "[PHY-PLL] DCPHY0 isolated 960Mbps PLL test\r\n"
 pll_reset: .asciz "[PHY-PLL] MASTER reset assert\r\n"
 pll_cfg: .asciz "[PHY-PLL] BIAS and P=1 M=80 S=2 K=0\r\n"
 pll_enable: .asciz "[PHY-PLL] PLL enable, poll lock\r\n"
 pll_ok: .asciz "[PHY-PLL] LOCK PASS\r\n"
 pll_bad: .asciz "[PHY-PLL] LOCK TIMEOUT\r\n"
+#ifdef MIPI_LANE_TEST
+pll_done: .asciz "[PHY-PLL] PLL disabled; master held in reset\r\n"
+#else
 pll_done: .asciz "[PHY-PLL] PLL disabled; master held in reset; lanes not enabled\r\n"
+#endif
 .balign 4
 #endif
 probe_refuse:
