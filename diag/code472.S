@@ -1604,7 +1604,7 @@ bl_test:
     tbz w1, #2, bl_gpio_bad
     adr x0, bl_gpio_on
     bl puts
-    mov w23, #40
+    mov w23, #160
 bl_gpio_hold:
     mov x0, #50
     bl pg_wait_ms
@@ -1631,6 +1631,13 @@ bl_gpio_hold:
     ldr w1, [x25]
     tst w1, #0x3000
     b.ne bl_refuse
+#ifdef MIPI_BACKLIGHT_DIAG
+    /* Both peripheral and functional PWM reset must be deasserted. */
+    ldr w25, =0xfd7f0a04
+    ldr w1, [x25]
+    tst w1, #0x3000
+    b.ne bl_refuse
+#endif
     ldr w25, =0xfd8b000c
     mov w7, #4
 bl_check_pwm:
@@ -1648,7 +1655,12 @@ bl_check_pwm:
     cmp w0, #0x400
     b.ne bl_refuse
     ldr w25, =0xfd8b0000
+#ifdef MIPI_BACKLIGHT_DIAG
+    /* Follow vendor PWM v3 lock, program period/duty, unlock, enable. */
+    mov w0, #0x48
+#else
     mov w0, #0xa
+#endif
     str w0, [x25, #0xc]
     mov w0, #600
     str w0, [x25, #4]
@@ -1669,6 +1681,15 @@ bl_check_pwm:
     cmp w1, #150
 #endif
     b.ne bl_refuse
+#ifdef MIPI_BACKLIGHT_DIAG
+    mov w0, #8
+    str w0, [x25, #0xc]
+    dsb sy
+    mov x0, #1
+    bl pg_wait_ms
+    cbnz w0, bl_refuse
+    ldr w25, =0xfd8b0000
+#endif
     mov w0, #0xb
     str w0, [x25, #0xc]
     dsb sy
@@ -1685,8 +1706,31 @@ bl_counter_loop:
     b.ne bl_counter_ok
     subs w7, w7, #1
     b.ne bl_counter_loop
+    mov w16, w1
     adr x0, bl_counter_bad
     bl puts
+    mov w0, w16
+    mov w1, #8
+    bl hex
+    adr x0, newline
+    bl puts
+    /* Snapshot root gates, selector, reset and PWM registers. */
+    adr x20, bl_debug_regs
+    adr x21, bl_debug_end
+bl_debug_loop:
+    ldr w25, [x20], #4
+    mov x0, x25
+    mov w1, #8
+    bl hex
+    adr x0, equals
+    bl puts
+    ldr w0, [x25]
+    mov w1, #8
+    bl hex
+    adr x0, newline
+    bl puts
+    cmp x20, x21
+    b.lo bl_debug_loop
     b bl_off
 bl_counter_ok:
     mov w16, w1
@@ -1830,16 +1874,20 @@ bl_gpio_bad:
     adr x0, bl_gpio_bad_msg
     bl puts
     b vid_stop
-bl_gpio_on: .asciz "[BACKLIGHT-DIAG] GPIO HIGH 2s; OBSERVE SCREEN NOW\r\n"
+bl_gpio_on: .asciz "[BACKLIGHT-DIAG] GPIO HIGH 8s; OBSERVE SCREEN NOW\r\n"
 bl_gpio_off: .asciz "[BACKLIGHT-DIAG] GPIO LOW; next PWM test\r\n"
 bl_gpio_bad_msg: .asciz "[BACKLIGHT-DIAG] GPIO test failed; forced low\r\n"
-bl_counter_bad: .asciz "[BACKLIGHT-DIAG] PWM COUNTER NOT CHANGING\r\n"
+bl_counter_bad: .asciz "[BACKLIGHT-DIAG] PWM COUNTER NOT CHANGING: "
+.balign 4
+bl_debug_regs: .word 0xfd7f0800,0xfd7f0804,0xfd7f0814,0xfd7f0300,0xfd7f0308,0xfd7f0a04
+    .word 0xfd8b0000,0xfd8b0004,0xfd8b0008,0xfd8b000c,0xfd8b005c
+bl_debug_end:
 bl_counter_msg: .asciz "[BACKLIGHT-DIAG] PWM COUNTER CHANGES "
 bl_pin_msg: .asciz "[BACKLIGHT-DIAG] GPIO pad sample mask (1=low,2=high): "
 .balign 4
 #endif
 #ifdef MIPI_BACKLIGHT_DIAG
-bl_banner: .asciz "[BACKLIGHT] GPIO 2s then PWM0 40kHz 75 percent 5s\r\n"
+bl_banner: .asciz "[BACKLIGHT] GPIO 8s then PWM0 40kHz 75 percent 5s\r\n"
 #else
 bl_banner: .asciz "[BACKLIGHT] PWM0 40kHz 25 percent, 5s colorbar test\r\n"
 #endif
