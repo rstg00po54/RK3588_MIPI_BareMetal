@@ -1345,6 +1345,25 @@ vid_gates:
     bic w0, w0, #0x800
     bic w0, w0, #0x3000000
     str w0, [x24, #0x2c]
+#ifdef MIPI_IPI_TEST
+    /* No planes attached: vendor sets VP0/1/2 mux=8, VP3=7.
+     * Preserve per-window port routing; all window domains remain off. */
+    ldr w0, [x24, #0x600]
+    bic w0, w0, #4
+    orr w0, w0, #0x10000000
+    str w0, [x24, #0x600]
+    ldr w0, [x24, #0x608]
+    and w0, w0, #0xffff0000
+    mov w1, #0x7888
+    orr w0, w0, w1
+    str w0, [x24, #0x608]
+    /* VP2 pre_scan_max_dly=52; 7 mixers minus port_mux=8 -> -2.
+     * bg_dly=54, prescan=54+540-1=593. */
+    ldr w0, [x24, #0x6e8]
+    and w0, w0, #0xffffff
+    orr w0, w0, #0x36000000
+    str w0, [x24, #0x6e8]
+#endif
     adr x20, vid_vop_regs
     adr x21, vid_vop_end
 vid_vop_loop:
@@ -1484,6 +1503,45 @@ vid_dsi_loop:
     cbnz w0, vid_fail
     adr x0, vid_scan_ok
     bl puts
+#ifdef MIPI_IPI_TEST
+    /* Follow active-CRTC colorbar sequence in vendor Linux. */
+    mov w0, #3
+    str w0, [x24, #0xe08]
+    ldr w0, =0x48004
+    str w0, [x24]
+    dsb sy
+    mov x25, x24
+    mov w26, #4
+    mov w28, #0
+    lsl x27, x27, #3
+    bl pmu_poll
+    lsr x27, x27, #3
+    cbnz w0, vid_fail
+    add x25, x24, #0xe08
+    ldr w1, [x25]
+    and w1, w1, #3
+    cmp w1, #3
+    b.ne vid_fail
+    adr x0, ipi_latched_msg
+    bl puts
+    /* Measure actual VP2 vertical counter and IPI status while running. */
+    adr x20, ipi_debug_regs
+    adr x21, ipi_debug_end
+ipi_debug_loop:
+    ldr w25, [x20], #4
+    mov x0, x25
+    mov w1, #8
+    bl hex
+    adr x0, equals
+    bl puts
+    ldr w0, [x25]
+    mov w1, #8
+    bl hex
+    adr x0, newline
+    bl puts
+    cmp x20, x21
+    b.lo ipi_debug_loop
+#endif
     /* Inspect DSI status before stopping. */
     adr x6, panel_irq_offsets
     mov w7, #8
@@ -1496,10 +1554,65 @@ vid_irq_loop:
     b.ne vid_irq_loop
     adr x0, vid_irq_ok
     bl puts
-#ifdef MIPI_BACKLIGHT_TEST
+#ifdef MIPI_IPI_TEST
+    b ipi_gpio_show
+#elif defined(MIPI_BACKLIGHT_TEST)
     b bl_test
 #else
     b vid_stop
+#endif
+#ifdef MIPI_IPI_TEST
+.balign 4
+ipi_gpio_show:
+    /* GPIO is already configured low by panel prepare. No PWM access. */
+    ldr w25, =0xfec20070
+    ldr w1, [x25]
+    tbz w1, #16, vid_fail
+    ldr w25, =0xfec20000
+    mov w0, #0x40004
+    str w0, [x25]
+    dsb sy
+    adr x0, ipi_show_msg
+    bl puts
+    mov w23, #100
+ipi_show_loop:
+    mov x0, #50
+    bl pg_wait_ms
+    cbnz w0, ipi_show_off
+    subs w23, w23, #1
+    b.ne ipi_show_loop
+    /* Switch to horizontal pattern for a second observable phase. */
+    mov w0, #1
+    str w0, [x24, #0xe08]
+    ldr w0, =0x48004
+    str w0, [x24]
+    dsb sy
+    adr x0, ipi_show2_msg
+    bl puts
+    mov w23, #100
+ipi_show2_loop:
+    mov x0, #50
+    bl pg_wait_ms
+    cbnz w0, ipi_show_off
+    subs w23, w23, #1
+    b.ne ipi_show2_loop
+ipi_show_off:
+    ldr w25, =0xfec20000
+    mov w0, #0x40000
+    str w0, [x25]
+    dsb sy
+    adr x0, ipi_off_msg
+    bl puts
+    b vid_stop
+ipi_latched_msg: .asciz "[IPI] active VP2 colorbar latched\r\n"
+ipi_show_msg: .asciz "[IPI] GPIO ON; vertical bars 5s\r\n"
+ipi_show2_msg: .asciz "[IPI] horizontal bars 5s\r\n"
+ipi_off_msg: .asciz "[IPI] GPIO OFF\r\n"
+.balign 4
+ipi_debug_regs: .word 0xfdd90000,0xfdd90028,0xfdd9002c,0xfdd90030,0xfdd90068
+    .word 0xfdd90600,0xfdd90608,0xfdd906e8,0xfdd90e00,0xfdd90e08,0xfdd90e0c,0xfdd90e30,0xfdd90e3c
+    .word 0xfd5a4000,0xfde2001c,0xfde20020,0xfde20104,0xfde20134,0xfde2020c,0xfde20300,0xfde20344,0xfde20430,0xfde20440
+ipi_debug_end:
 #endif
 vid_fail:
     mov w16, w1
@@ -1990,7 +2103,13 @@ vid_vop_regs:
     .word 0xe00,0x80000000
     .word 0xe0c,0x5
     .word 0xe04,0x0
+#ifdef MIPI_IPI_TEST
+    .word 0xe08,0x0
+    .word 0xe30,0x0251000a
+    .word 0xe3c,0x10001000
+#else
     .word 0xe08,0x3
+#endif
     .word 0xe2c,0x0
     .word 0xe34,0x1e0456
     .word 0xe38,0x190799
