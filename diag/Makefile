@@ -3,7 +3,7 @@ CC = $(CROSS_COMPILE)gcc
 LD = $(CROSS_COMPILE)ld
 OBJCOPY = $(CROSS_COMPILE)objcopy
 CFLAGS = -std=c11 -Wall -Wextra -Werror -ffreestanding -fno-builtin -fno-stack-protector -fno-pie -fno-pic -fno-asynchronous-unwind-tables -fno-unwind-tables -mgeneral-regs-only -O2
-.PHONY: all clean code472 code472-pmu code472-probe code472-pll code472-lane code472-host code472-tx code472-panel-gpio code472-panel-init code472-panel-read code472-video
+.PHONY: all clean code472 code472-pmu code472-probe code472-pll code472-lane code472-host code472-tx code472-panel-gpio code472-panel-init code472-panel-read code472-video code472-colorbar
 all:
 	@test -n "$(LOAD_ADDR)" -a -n "$(UART_BASE)" || { echo "Set verified LOAD_ADDR and UART_BASE explicitly"; exit 1; }
 	mkdir -p build
@@ -66,5 +66,10 @@ code472-video:
 	$(CC) -DMIPI_PMU_TEST -DMIPI_REG_PROBE -DMIPI_PLL_TEST -DMIPI_LANE_TEST -DMIPI_HOST_TEST -DMIPI_PANEL_GPIO_TEST -DMIPI_PANEL_INIT_TEST -DMIPI_PANEL_READ_TEST -DMIPI_VIDEO_TEST -c code472.S -o build/video/code472.o
 	$(LD) -Ttext=0 --entry=_start build/video/code472.o -o build/video/code472.elf
 	$(OBJCOPY) -O binary -j .text build/video/code472.elf build/video/code472.bin
+code472-colorbar:
+	mkdir -p build/colorbar
+	$(CC) -DMIPI_PMU_TEST -DMIPI_REG_PROBE -DMIPI_PLL_TEST -DMIPI_LANE_TEST -DMIPI_HOST_TEST -DMIPI_PANEL_GPIO_TEST -DMIPI_PANEL_INIT_TEST -DMIPI_PANEL_READ_TEST -DMIPI_VIDEO_TEST -DMIPI_BACKLIGHT_TEST -c code472.S -o build/colorbar/code472.o
+	$(LD) -Ttext=0 --entry=_start build/colorbar/code472.o -o build/colorbar/code472.elf
+	$(OBJCOPY) -O binary -j .text build/colorbar/code472.elf build/colorbar/code472.bin
 clean:
 	rm -rf build
