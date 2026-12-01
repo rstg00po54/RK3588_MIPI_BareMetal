@@ -1355,15 +1355,66 @@ vid_vop_loop:
     ldr w0, =0x48004
     str w0, [x24]
     dsb sy
+    /* Vendor waits for cfg_done to clear at a frame boundary. In standby
+     * active register readback can still show reset values. Keep IF_EN=0
+     * and all window domains off while testing the local timing generator. */
+    adr x0, vid_pending
+    bl puts
+    ldr w0, [x24]
+    mov w1, #8
+    bl hex
+    adr x0, newline
+    bl puts
+    ldr w0, [x24, #0xe00]
+    mov w1, #8
+    bl hex
+    adr x0, newline
+    bl puts
+    /* Match U-Boot: cfg_done then standby clear, use intended value, not
+     * stale active register contents. No physical interface enabled. */
+    str wzr, [x24, #0xe00]
+    dsb sy
+    add x25, x24, #0xe00
+    mov w26, #0x80000000
+    mov w28, #0
+    lsl x27, x27, #2
+    bl pmu_poll
+    lsr x27, x27, #2
+    cbnz w0, vid_fail
+    mov x25, x24
+    mov w26, #4
+    mov w28, #0
+    lsl x27, x27, #3
+    bl pmu_poll
+    lsr x27, x27, #3
+    cbnz w0, vid_fail
+    adr x0, vid_latched
+    bl puts
     adr x20, vid_vop_regs
+    adr x21, vid_vop_end
 vid_vop_check:
     ldp w6, w7, [x20], #8
     add x25, x24, x6
     ldr w1, [x25]
+    cmp w6, #0xe00
+    b.ne vid_check_other
+    /* DSP_CTRL now active: programmed RGB888, standby cleared. */
+    mov w7, #0
+vid_check_other:
     cmp w1, w7
     b.ne vid_fail
     cmp x20, x21
     b.lo vid_vop_check
+    /* Verify timing latched before connecting to the panel. Restore
+     * standby to follow original host-video-before-VP-enable sequence. */
+    mov w0, #0x80000000
+    str w0, [x24, #0xe00]
+    dsb sy
+    add x25, x24, #0xe00
+    mov w26, #0x80000000
+    mov w28, #0x80000000
+    bl pmu_poll
+    cbnz w0, vid_fail
     /* RGB888 to DSI0; vendor GRF depth=5 and format=0. */
     ldr w25, =0xfd5a4000
     ldr w0, =0x00ff0050
@@ -1423,6 +1474,10 @@ vid_dsi_loop:
     mov w0, #0x00040004
     str w0, [x24, #0xc4]
     dsb sy
+    mov w28, #0
+    bl pmu_poll
+    cbnz w0, vid_fail
+    mov w28, #4
     lsl x27, x27, #2
     bl pmu_poll
     lsr x27, x27, #2
@@ -1536,6 +1591,8 @@ vid_dsi_regs:
     .word 0x20c,0x2
 vid_dsi_end:
 vid_banner: .asciz "[VIDEO] VP2 hardware colorbar, no DMA/backlight\r\n"
+vid_pending: .asciz "[VIDEO] pre-latch CFG_DONE / DSP_CTRL:\r\n"
+vid_latched: .asciz "[VIDEO] VP2 CFG_DONE cleared with interface disabled\r\n"
 vid_clock_ok: .asciz "[VIDEO] DCLK GPLL/9 66MHz, IPI 33MHz\r\n"
 vid_cfg_ok: .asciz "[VIDEO] VP2 timing readback PASS; DSI IPI configured\r\n"
 vid_mode_ok: .asciz "[VIDEO] DSI VIDEO_MODE PASS\r\n"
