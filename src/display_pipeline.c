@@ -68,20 +68,21 @@ int display_pipeline_start(struct display_pipeline *p,const struct display_board
     dsi2_uboot_manual_plan(&c->link,&dp)||
     vop2_video_plan(c->port,&c->mode,c->link.lane_hz,c->link.lanes,&vp)||
     esmart0_make_plan(&c->mode,&c->fb,&ep)||
-    esmart0_colorbars(&c->fb,c->cpu,c->cpu_bytes))return -1;
+    !c->cpu||((uintptr_t)c->cpu&3)||c->cpu_bytes<ep.required_bytes)return -1;
  *p=(struct display_pipeline){.board=b,.port=c->port,.phase=PREP};
  int rc=-2;
  if(b->prepare(b->ctx,c->port,vp.dclk_hz,c->link.sys_hz))goto fail;
  p->phase|=LIGHT;
- if(b->backlight(b->ctx,0)||b->cache_clean(b->ctx,c->cpu,ep.required_bytes))goto fail;
+ if(b->backlight(b->ctx,0)||esmart0_colorbars(&c->fb,c->cpu,c->cpu_bytes)||
+    b->cache_clean(b->ctx,c->cpu,ep.required_bytes))goto fail;
  p->phase|=VOP;
  if(vupdate(b,0xe00,STANDBY,STANDBY)||vupdate(b,0x030,1u<<28,1u<<28)||
     vapply(b,vp.vop,vp.vop_count)||vapply(b,ep.regs,ep.count))goto fail;
  /* The board must provide correct RGB/polarity/GRF and clock configuration. */
  if(b->grf_rgb888(b->ctx,c->port))goto fail;
- p->phase|=HOST;
  rc=dsi2_host_start(&p->host,&b->host_io,&c->link,c->noncontinuous);
  if(rc)goto fail;
+ p->phase|=HOST;
  p->phase|=PANEL;
  rc=-2;
  if(b->panel_power(b->ctx,1))goto fail;
