@@ -55,7 +55,8 @@ static int power(void *p,int on)
 }
 int display_mmio_bind(struct display_mmio *m,struct dsi2_io *out)
 {
- if(!valid(m)||!out||m->ref_hz!=24000000u||
+ /* Binding is pure; the callbacks still require authorization per access. */
+ if(!m||m->port>1||!m->read32||!m->write32||!m->delay_us||!out||m->ref_hz!=24000000u||
     (m->lane_hz!=800000000u&&m->lane_hz!=960000000u&&m->lane_hz!=1000000000u)||
     m->lanes<1||m->lanes>4)return -1;
  *out=(struct dsi2_io){m,host_rd,host_wr,delay,host_reset,power};return 0;
