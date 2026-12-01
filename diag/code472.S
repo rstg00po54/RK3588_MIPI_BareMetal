@@ -1717,6 +1717,9 @@ ipi_green_msg: .asciz "[IPI] SOLID GREEN background 3s\r\n"
  * CPU physical 0x10000000..0x107e8fff, XRGB/ARGB8888, 4320 bytes/row.
  * Do not touch DDR firmware or flash. */
 fb_test:
+#ifdef MIPI_FB_WINDOW_TEST
+    mov w29, #0 /* firewall change pending; preserved across helpers */
+#endif
     adr x0, fb_banner
     bl puts
     mrs x0, sctlr_el3
@@ -1763,6 +1766,18 @@ fb_right:
     b.ne fb_right
     subs w6, w6, #1
     b.ne fb_row
+#ifdef MIPI_FB_WINDOW_TEST
+    /* Initialize the entire dedicated 8 MiB test aperture, including
+     * unused tail, before any non-secure DMA access. */
+    mov x8, x21
+    ldr w7, =0x10800000
+fb_zero_tail:
+    cmp x21, x7
+    b.hs fb_tail_done
+    str wzr, [x21], #4
+    b fb_zero_tail
+fb_tail_done:
+#endif
     /* Clean whole framebuffer to point of coherency; MMU off preflight. */
     mrs x0, ctr_el0
     ubfx x0, x0, #16, #4
@@ -1779,7 +1794,11 @@ fb_clean:
     ldr w1, =0xffff0000
     cmp w0, w1
     b.ne fb_refuse
+#ifdef MIPI_FB_WINDOW_TEST
+    ldr w0, [x8, #-4]
+#else
     ldr w0, [x21, #-4]
+#endif
     cmn w0, #1
     b.ne fb_refuse
     adr x0, fb_mem_ok
@@ -1912,6 +1931,12 @@ fb_verify:
     b.lo fb_verify
     adr x0, fb_cfg_ok
     bl puts
+#ifdef MIPI_FB_WINDOW_TEST
+    bl fb_window_open
+    cbnz w0, fb_window_failed
+    adr x0, fb_window_ok
+    bl puts
+#endif
 #ifdef MIPI_FB_ROUTE_TEST
     /* Clear only documented error flags (CPU IRQs remain masked). */
     mov w0, #0x20002
@@ -2057,11 +2082,30 @@ fb_disable:
     bl pg_wait_ms
     adr x0, fb_off
     bl puts
+#ifdef MIPI_FB_WINDOW_TEST
+    bl fb_window_restore
+    cbnz w0, fb_window_restore_failed
+#endif
     b vid_stop
 fb_disable_bad:
     adr x0, fb_off_bad
     bl puts
+#ifdef MIPI_FB_WINDOW_TEST
+    /* Fail closed even if the window failed to disable. */
+    bl fb_window_restore
+    cbnz w0, fb_window_restore_failed
+#endif
     b vid_stop
+#ifdef MIPI_FB_WINDOW_TEST
+fb_window_failed:
+    adr x0, fb_window_refused
+    bl puts
+    b fb_disable
+fb_window_restore_failed:
+    adr x0, fb_window_restore_bad
+    bl puts
+    b vid_stop
+#endif
 fb_refuse:
     adr x0, fb_refused
     bl puts
@@ -2123,6 +2167,98 @@ fb_snapshot_regs:
     .word 0xfdd91820,0xfdd91824,0xfdd91828,0xfdd91830
     .word 0xfdd97e04,0xfdd97f04,0xfde20020,0xfec20070
 fb_snapshot_end:
+#ifdef MIPI_FB_WINDOW_TEST
+/* Cold-only dedicated synthetic framebuffer aperture.
+ * ATF RG_MAP_SECURE uses inclusive top MiB, 15-bit base/top.
+ * Require the exact stage41 reset policy and equivalent permissions
+ * for region0 and region1, including both 16-bit master halves.
+ * Move region1 from its redundant 0 MiB range to [264,32768) MiB,
+ * then shrink region0 to [0,256) MiB. Keep all master permission
+ * words and all region-enable bits unchanged. Never disable firewall.
+ * Other masters can access only the deliberately initialized aperture
+ * where no secure data may reside. Restore in reverse order.
+ * Leaf functions: x0..x8 and x25 scratch, w29 change flag.
+ */
+.balign 4
+fb_window_open:
+    ldr w25, =0xfe030000
+    ldr w0, [x25, #0xf0]
+    mov w1, #0xffff
+    cmp w0, w1
+    b.ne fb_window_open_bad
+    ldr w0, [x25]
+    ldr w1, =0xffff0000
+    cmp w0, w1
+    b.ne fb_window_open_bad
+    mov w6, #4
+fb_window_regions:
+    ldr w0, [x25, x6]
+    cbnz w0, fb_window_open_bad
+    add w6, w6, #4
+    cmp w6, #0x40
+    b.lo fb_window_regions
+    mov w6, #0x40
+fb_window_masters:
+    ldr w0, [x25, x6]
+    eor w1, w0, w0, lsr #1
+    ldr w2, =0x00010001
+    tst w1, w2
+    b.ne fb_window_open_bad
+    add w6, w6, #4
+    cmp w6, #0xe8
+    b.lo fb_window_masters
+    mov w29, #1
+    ldr w0, =0x7fff0108
+    str w0, [x25, #4]
+    dsb sy
+    ldr w1, [x25, #4]
+    ldr w2, =0x7fff7fff
+    and w1, w1, w2
+    cmp w1, w0
+    b.ne fb_window_open_bad
+    /* Preserve the reserved high bit from observed reset value. */
+    ldr w0, =0x80ff0000
+    str w0, [x25]
+    dsb sy
+    ldr w1, [x25]
+    and w1, w1, w2
+    ldr w0, =0x00ff0000
+    cmp w1, w0
+    b.ne fb_window_open_bad
+    ldr w1, [x25, #0xf0]
+    mov w0, #0xffff
+    cmp w1, w0
+    b.ne fb_window_open_bad
+    mov w0, #0
+    ret
+fb_window_open_bad:
+    mov w0, #1
+    ret
+fb_window_restore:
+    cbz w29, fb_window_restore_ok
+    ldr w25, =0xfe030000
+    ldr w0, =0xffff0000
+    str w0, [x25]
+    dsb sy
+    ldr w1, [x25]
+    cmp w1, w0
+    b.ne fb_window_restore_err
+    str wzr, [x25, #4]
+    dsb sy
+    ldr w1, [x25, #4]
+    cbnz w1, fb_window_restore_err
+    mov w29, #0
+fb_window_restore_ok:
+    mov w0, #0
+    ret
+fb_window_restore_err:
+    mov w0, #1
+    ret
+fb_window_ok: .asciz "[FB-WINDOW] dedicated 8MiB aperture configured; master permissions unchanged\r\n"
+fb_window_refused: .asciz "[FB-WINDOW] preflight/readback refused; no DMA enable\r\n"
+fb_window_restore_bad: .asciz "[FB-WINDOW] restore readback failed; cold power cycle required\r\n"
+.balign 4
+#endif
 #ifdef MIPI_FB_BUS_TEST
 /* Read-only DDR firewall snapshot. ATF defines 16 region words,
  * 42 master words and CON at 0xf0. Do not change permissions.
