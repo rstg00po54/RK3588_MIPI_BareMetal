@@ -1260,6 +1260,10 @@ panel_sequence_done:
     mov x0, #35
     bl pg_wait_ms
     cbnz w0, panel_fail
+#ifdef MIPI_PANEL_READ_TEST
+    b panel_read_power
+panel_read_resume:
+#endif
     adr x20, panel_exit_packets
     adr x21, panel_exit_end
     b panel_record
@@ -1287,6 +1291,106 @@ panel_fail:
     adr x0, newline
     bl puts
     b host_stop
+#ifdef MIPI_PANEL_READ_TEST
+.balign 4
+/* DCS GET_POWER_MODE (0x0a), LP and BTA; max return size one byte.
+ * No retry, no further packets on timeout/unexpected reply; shut down. */
+panel_read_power:
+    adr x0, pr_banner
+    bl puts
+    add x25, x17, #0x20
+    mov w26, #0x70000
+    mov w28, #0
+    bl pmu_poll
+    cbnz w0, pr_timeout
+    ldr w0, =0x01000137
+    str w0, [x17, #0x2c0]
+    dsb sy
+    add x25, x17, #0x20
+    mov w26, #0x30000
+    mov w28, #0
+    bl pmu_poll
+    cbnz w0, pr_timeout
+    ldr w0, =0x01000a06
+    str w0, [x17, #0x2c0]
+    dsb sy
+    /* Vendor drains CRI first, then waits for received data. */
+    add x25, x17, #0x20
+    mov w26, #0x30000
+    mov w28, #0
+    lsl x27, x27, #1
+    bl pmu_poll
+    lsr x27, x27, #1
+    cbnz w0, pr_timeout
+    mov w26, #0x40000
+    mov w28, #0x40000
+    lsl x27, x27, #1
+    bl pmu_poll
+    lsr x27, x27, #1
+    cbnz w0, pr_timeout
+    ldr w16, [x17, #0x2c8]
+    adr x0, pr_header
+    bl puts
+    mov w0, w16
+    mov w1, #8
+    bl hex
+    adr x0, newline
+    bl puts
+    /* Expected DCS short read response, one byte (DT=0x21), VC0. */
+    and w0, w16, #0xff
+    cmp w0, #0x21
+    b.ne pr_unexpected
+    adr x0, pr_value
+    bl puts
+    ubfx w0, w16, #8, #8
+    mov w1, #2
+    bl hex
+    adr x0, newline
+    bl puts
+    adr x6, panel_irq_offsets
+    mov w7, #8
+pr_irq_loop:
+    ldr w8, [x6], #4
+    add x25, x17, x8
+    ldr w1, [x25]
+    cbnz w1, pr_timeout
+    subs w7, w7, #1
+    b.ne pr_irq_loop
+    add x25, x17, #0x20
+    mov w26, #0x70000
+    mov w28, #0
+    bl pmu_poll
+    cbnz w0, pr_timeout
+    adr x0, pr_ok
+    bl puts
+    b panel_read_resume
+pr_unexpected:
+    adr x0, pr_bad_type
+    bl puts
+    b host_stop
+pr_timeout:
+    mov w16, w1
+    adr x0, pr_bad
+    bl puts
+    mov x0, x25
+    mov w1, #8
+    bl hex
+    adr x0, equals
+    bl puts
+    mov w0, w16
+    mov w1, #8
+    bl hex
+    adr x0, newline
+    bl puts
+    b host_stop
+pr_banner: .asciz "[PANEL-READ] set max return size 1; DCS GET_POWER_MODE 0A\r\n"
+pr_header: .asciz "[PANEL-READ] RX HDR = "
+pr_value: .asciz "[PANEL-READ] POWER MODE = "
+pr_ok: .asciz "[PANEL-READ] DCS SHORT RESPONSE PASS; IRQ STATUS ZERO\r\n"
+pr_bad_type: .asciz "[PANEL-READ] UNEXPECTED RESPONSE TYPE/VC; no further commands\r\n"
+pr_bad: .asciz "[PANEL-READ] TIMEOUT/IRQ "
+.balign 4
+#endif
 .balign 4
 panel_irq_offsets: .word 0x14,0x400,0x410,0x420,0x430,0x440,0x450,0x460
 panel_send_msg: .asciz "[PANEL-INIT] send vendor EBF410125 sequence; backlight OFF\r\n"
