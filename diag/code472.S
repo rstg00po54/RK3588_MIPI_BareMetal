@@ -4,6 +4,9 @@
 .global _start
 _start:
     msr daifset, #0xf
+#ifdef MIPI_PANEL_INIT_TEST
+    mov w18, #0 /* panel cleanup required flag */
+#endif
     movz x19, #0xfeb5, lsl #16
     adr x0, banner
     bl puts
@@ -255,6 +258,9 @@ pmu_timeout:
     adr x0, newline
     bl puts
 pmu_after:
+#ifdef MIPI_PANEL_INIT_TEST
+    cbnz w18, pg_cleanup
+#endif
     adr x0, pmu_after_msg
     bl puts
     mov w24, #1
@@ -478,6 +484,9 @@ pg_config:
     ldr w1, [x25]
     tbnz w1, #16, pg_refuse
     /* Power-off interval then enable; reset already asserted. */
+#ifdef MIPI_PANEL_INIT_TEST
+    mov w18, #1
+#endif
     mov x0, #20
     bl pg_wait_ms
     cbnz w0, pg_cleanup
@@ -503,7 +512,11 @@ pg_config:
     cbnz w0, pg_cleanup
     adr x0, pg_ok
     bl puts
+#ifdef MIPI_PANEL_INIT_TEST
+    b phy_pll_test
+#else
     b pg_cleanup
+#endif
 pg_fail:
     adr x0, pg_bad
     bl puts
@@ -524,6 +537,9 @@ pg_refuse:
     bl puts
     b pmu_after
 pg_cleanup:
+#ifdef MIPI_PANEL_INIT_TEST
+    mov w18, #0
+#endif
     /* Assert reset, turn off panel switch, keep backlight low. */
     ldr w25, =0xfd8a0000
     ldr w0, =0x80000000
@@ -965,7 +981,9 @@ host_start:
     cbnz w0, host_fail
     adr x0, host_ok_msg
     bl puts
-#ifdef MIPI_TX_TEST
+#ifdef MIPI_PANEL_INIT_TEST
+    b panel_send
+#elif defined(MIPI_TX_TEST)
     b tx_test
 #else
     b host_stop
@@ -1123,6 +1141,161 @@ tx_ok: .asciz "[DSI-TX] BOTH PACKETS CRI COMPLETE; IRQ STATUS ZERO\r\n"
 tx_irq_bad: .asciz "[DSI-TX] IRQ STATUS NONZERO "
 .balign 4
 #endif
+#ifdef MIPI_PANEL_INIT_TEST
+.balign 4
+/* Packet state: x20 current record, x21 end, w22 count, w23 delay.
+ * x18 is reserved for power cleanup, x17 Host base, x27 10ms ticks.
+ * Vendor format [type, delay_ms, len, payload]. No panel reads or ACK request. */
+panel_send:
+    adr x0, panel_send_msg
+    bl puts
+    ldr w0, [x17, #0x20c]
+    orr w0, w0, #0x100000
+    str w0, [x17, #0x20c]
+    dsb sy
+    ldr w1, [x17, #0x20c]
+    mov w22, #0
+    add x25, x17, #0x20c
+    tbz w1, #20, panel_fail
+    /* Noncontinuous clock retained until video is implemented. */
+    adr x20, panel_init_packets
+    adr x21, panel_init_end
+    mov w22, #0
+panel_record:
+    cmp x20, x21
+    b.eq panel_sequence_done
+    add x0, x20, #3
+    cmp x0, x21
+    b.hi panel_fail
+    ldrb w6, [x20], #1
+    ldrb w23, [x20], #1
+    ldrb w7, [x20], #1
+    cbz w7, panel_fail
+    add x0, x20, x7
+    cmp x0, x21
+    b.hi panel_fail
+    add w22, w22, #1
+    adr x0, panel_packet_msg
+    bl puts
+    mov w0, w22
+    mov w1, #2
+    bl hex
+    adr x0, newline
+    bl puts
+    /* Prior packet must be drained before filling FIFO. */
+    add x25, x17, #0x20
+    mov w26, #0x30000
+    mov w28, #0
+    bl pmu_poll
+    cbnz w0, panel_fail
+    cmp w6, #0x39
+    b.eq panel_long
+    cmp w6, #0x05
+    b.eq panel_short_one
+    cmp w6, #0x15
+    b.ne panel_fail
+    cmp w7, #2
+    b.ne panel_fail
+    ldrb w0, [x20], #1
+    ldrb w1, [x20], #1
+    orr w16, w6, w0, lsl #8
+    orr w16, w16, w1, lsl #16
+    b panel_header
+panel_short_one:
+    cmp w7, #1
+    b.ne panel_fail
+    ldrb w0, [x20], #1
+    orr w16, w6, w0, lsl #8
+    b panel_header
+panel_long:
+    /* Pack little endian 32-bit payload words; zero pad final word. */
+    orr w16, w6, w7, lsl #8
+    mov w8, w7
+panel_word:
+    mov w0, #0
+    mov w6, #0
+panel_byte:
+    ldrb w1, [x20], #1
+    lsl w1, w1, w6
+    orr w0, w0, w1
+    subs w8, w8, #1
+    b.eq panel_write_word
+    add w6, w6, #8
+    cmp w6, #32
+    b.lo panel_byte
+panel_write_word:
+    str w0, [x17, #0x2c4]
+    cbnz w8, panel_word
+panel_header:
+    orr w16, w16, #0x1000000
+    dsb sy
+    str w16, [x17, #0x2c0]
+    dsb sy
+    add x25, x17, #0x20
+    mov w26, #0x30000
+    mov w28, #0
+    bl pmu_poll
+    cbnz w0, panel_fail
+    /* Inspect all documented IRQ groups after each transfer. */
+    adr x6, panel_irq_offsets
+    mov w7, #8
+panel_irq_loop:
+    ldr w8, [x6], #4
+    add x25, x17, x8
+    ldr w1, [x25]
+    cbnz w1, panel_fail
+    subs w7, w7, #1
+    b.ne panel_irq_loop
+    cbz w23, panel_record
+    mov w0, w23
+    bl pg_wait_ms
+    cbnz w0, panel_fail
+    b panel_record
+panel_sequence_done:
+    adr x0, panel_init_end
+    cmp x21, x0
+    b.ne panel_exit_done
+    adr x0, panel_init_ok
+    bl puts
+    mov x0, #35
+    bl pg_wait_ms
+    cbnz w0, panel_fail
+    adr x20, panel_exit_packets
+    adr x21, panel_exit_end
+    b panel_record
+panel_exit_done:
+    adr x0, panel_exit_ok
+    bl puts
+    b host_stop
+panel_fail:
+    mov w16, w1
+    adr x0, panel_bad
+    bl puts
+    mov w0, w22
+    mov w1, #2
+    bl hex
+    adr x0, newline
+    bl puts
+    mov x0, x25
+    mov w1, #8
+    bl hex
+    adr x0, equals
+    bl puts
+    mov w0, w16
+    mov w1, #8
+    bl hex
+    adr x0, newline
+    bl puts
+    b host_stop
+.balign 4
+panel_irq_offsets: .word 0x14,0x400,0x410,0x420,0x430,0x440,0x450,0x460
+panel_send_msg: .asciz "[PANEL-INIT] send vendor EBF410125 sequence; backlight OFF\r\n"
+panel_packet_msg: .asciz "[PANEL-INIT] packet 0x"
+panel_init_ok: .asciz "[PANEL-INIT] ALL 19 INIT PACKETS CRI COMPLETE\r\n"
+panel_exit_ok: .asciz "[PANEL-INIT] EXIT PACKETS COMPLETE\r\n"
+panel_bad: .asciz "[PANEL-INIT] FAILED at packet 0x"
+#include "panel_ebf410125.inc"
+#endif
 host_cfg_msg: .asciz "[DSI-HOST] reset and manual config; SYS99MHz, IPI nominal32.844MHz\r\n"
 host_cfg_ok: .asciz "[DSI-HOST] PHY mode/clock readback PASS\r\n"
 host_start_msg: .asciz "[DSI-HOST] power up and request COMMAND_MODE\r\n"
@@ -1130,8 +1303,8 @@ host_ok_msg: .asciz "[DSI-HOST] COMMAND_MODE PASS; CRI idle\r\n"
 host_pre_bad: .asciz "[DSI-HOST] PREPARE FAILED; power cycle\r\n"
 host_fail_msg: .asciz "[DSI-HOST] MODE/CRI TIMEOUT "
 host_status_msg: .asciz "[DSI-HOST] status before shutdown\r\n"
-#ifdef MIPI_TX_TEST
-host_off_msg: .asciz "[DSI-HOST] powered off after TX diagnostic\r\n"
+ #if defined(MIPI_TX_TEST) || defined(MIPI_PANEL_INIT_TEST)
+host_off_msg: .asciz "[DSI-HOST] powered off after packet diagnostic\r\n"
 #else
 host_off_msg: .asciz "[DSI-HOST] powered off; no packet sent\r\n"
 #endif
