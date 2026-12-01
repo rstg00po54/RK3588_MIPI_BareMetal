@@ -1565,6 +1565,55 @@ vid_irq_loop:
 #ifdef MIPI_IPI_TEST
 .balign 4
 ipi_gpio_show:
+#ifdef MIPI_HALF_TEST
+    /* Measure a complete frame using two successive line-flag events. */
+    add x25, x24, #0xcc
+    mov w26, #4
+    mov w0, #0x00040004
+    str w0, [x24, #0xc4]
+    dsb sy
+    mov w28, #0
+    bl pmu_poll
+    cbnz w0, ipi_frame_bad
+    mov w28, #4
+    lsl x27, x27, #3
+    bl pmu_poll
+    lsr x27, x27, #3
+    cbnz w0, ipi_frame_bad
+    isb
+    mrs x20, cntpct_el0
+    mov w0, #0x00040004
+    str w0, [x24, #0xc4]
+    dsb sy
+    mov w28, #0
+    bl pmu_poll
+    cbnz w0, ipi_frame_bad
+    mov w28, #4
+    lsl x27, x27, #3
+    bl pmu_poll
+    lsr x27, x27, #3
+    cbnz w0, ipi_frame_bad
+    isb
+    mrs x21, cntpct_el0
+    sub x21, x21, x20
+    mrs x22, cntfrq_el0
+    cbz x22, ipi_frame_bad
+    ldr w0, =1000000
+    mul x21, x21, x0
+    udiv x21, x21, x22
+    adr x0, ipi_frame_msg
+    bl puts
+    mov x0, x21
+    mov w1, #8
+    bl hex
+    adr x0, newline
+    bl puts
+    b ipi_frame_done
+ipi_frame_bad:
+    adr x0, ipi_frame_bad_msg
+    bl puts
+ipi_frame_done:
+#endif
     /* GPIO is already configured low by panel prepare. No PWM access. */
     ldr w25, =0xfec20070
     ldr w1, [x25]
@@ -1597,6 +1646,53 @@ ipi_show2_loop:
     cbnz w0, ipi_show_off
     subs w23, w23, #1
     b.ne ipi_show2_loop
+#ifdef MIPI_HALF_TEST
+    /* Vendor background RGB888 -> 10-bit component fields.
+     * No window DMA; no resolution/clock change. */
+    str wzr, [x24, #0xe08]
+    ldr w0, =0x3fc00000
+    str w0, [x24, #0xe2c]
+    ldr w0, =0x48004
+    str w0, [x24]
+    dsb sy
+    mov x25, x24
+    mov w26, #4
+    mov w28, #0
+    lsl x27, x27, #3
+    bl pmu_poll
+    lsr x27, x27, #3
+    cbnz w0, ipi_show_off
+    adr x0, ipi_red_msg
+    bl puts
+    mov w23, #60
+ipi_red_loop:
+    mov x0, #50
+    bl pg_wait_ms
+    cbnz w0, ipi_show_off
+    subs w23, w23, #1
+    b.ne ipi_red_loop
+    ldr w0, =0x000ff000
+    str w0, [x24, #0xe2c]
+    ldr w0, =0x48004
+    str w0, [x24]
+    dsb sy
+    mov x25, x24
+    mov w26, #4
+    mov w28, #0
+    lsl x27, x27, #3
+    bl pmu_poll
+    lsr x27, x27, #3
+    cbnz w0, ipi_show_off
+    adr x0, ipi_green_msg
+    bl puts
+    mov w23, #60
+ipi_green_loop:
+    mov x0, #50
+    bl pg_wait_ms
+    cbnz w0, ipi_show_off
+    subs w23, w23, #1
+    b.ne ipi_green_loop
+#endif
 ipi_show_off:
     ldr w25, =0xfec20000
     mov w0, #0x40000
@@ -1605,6 +1701,12 @@ ipi_show_off:
     adr x0, ipi_off_msg
     bl puts
     b vid_stop
+#ifdef MIPI_HALF_TEST
+ipi_frame_msg: .asciz "[IPI] FRAME PERIOD us (hex) = "
+ipi_frame_bad_msg: .asciz "[IPI] frame measurement failed\r\n"
+ipi_red_msg: .asciz "[IPI] SOLID RED background 3s\r\n"
+ipi_green_msg: .asciz "[IPI] SOLID GREEN background 3s\r\n"
+#endif
 ipi_latched_msg: .asciz "[IPI] active VP2 colorbar latched\r\n"
 ipi_show_msg: .asciz "[IPI] GPIO ON; vertical bars 5s\r\n"
 ipi_show2_msg: .asciz "[IPI] horizontal bars 5s\r\n"
