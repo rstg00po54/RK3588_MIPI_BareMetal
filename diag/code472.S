@@ -1784,6 +1784,46 @@ fb_clean:
     b.ne fb_refuse
     adr x0, fb_mem_ok
     bl puts
+#ifdef MIPI_FB_ROUTE_TEST
+    /* Known-good horizontal bars: confirm this boot's backlight/video
+     * before switching to memory, without changing any DSI timing. */
+    mov w0, #1
+    str w0, [x24, #0xe08]
+    ldr w0, =0x48004
+    str w0, [x24]
+    dsb sy
+    mov x25, x24
+    mov w26, #4
+    mov w28, #0
+    lsl x27, x27, #3
+    bl pmu_poll
+    lsr x27, x27, #3
+    cbnz w0, fb_refuse
+    ldr w25, =0xfec20070
+    ldr w1, [x25]
+    tbz w1, #16, fb_refuse
+    ldr w25, =0xfec20000
+    mov w0, #0x40004
+    str w0, [x25]
+    dsb sy
+    adr x0, fb_baseline
+    bl puts
+    mov w23, #40
+fb_baseline_hold:
+    mov x0, #50
+    bl pg_wait_ms
+    cbnz w0, fb_disable
+    subs w23, w23, #1
+    b.ne fb_baseline_hold
+    /* Turn off backlight while reconfiguring overlay. */
+    ldr w25, =0xfec20000
+    mov w0, #0x40000
+    str w0, [x25]
+    dsb sy
+    adr x0, fb_before
+    bl puts
+    bl fb_snapshot
+#endif
     /* Program one opaque layer while all other regions stay disabled. */
     adr x20, fb_regs
     adr x21, fb_regs_end
@@ -1823,6 +1863,15 @@ fb_verify:
     b.lo fb_verify
     adr x0, fb_cfg_ok
     bl puts
+#ifdef MIPI_FB_ROUTE_TEST
+    /* Clear only documented error flags (CPU IRQs remain masked). */
+    mov w0, #0x20002
+    str w0, [x24, #0x84]
+    str w0, [x24, #0x94]
+    mov w0, #0x100010
+    str w0, [x24, #0xc4]
+    dsb sy
+#endif
     ldr w0, [x24, #0x1810]
     orr w0, w0, #1
     str w0, [x24, #0x1810]
@@ -1848,6 +1897,14 @@ fb_verify:
     dsb sy
     adr x0, fb_show
     bl puts
+#ifdef MIPI_FB_ROUTE_TEST
+    mov x0, #50
+    bl pg_wait_ms
+    cbnz w0, fb_disable
+    adr x0, fb_active
+    bl puts
+    bl fb_snapshot
+#endif
     mov w23, #120
 fb_hold:
     mov x0, #50
@@ -1876,6 +1933,11 @@ fb_irq:
     b.ne fb_hold
     adr x0, fb_done
     bl puts
+#ifdef MIPI_FB_ROUTE_TEST
+    adr x0, fb_final
+    bl puts
+    bl fb_snapshot
+#endif
     b fb_disable
 fb_bad:
     mov w16, w1
@@ -1925,7 +1987,15 @@ fb_refuse:
     b vid_stop
 .balign 4
 fb_regs:
+#ifdef MIPI_FB_ROUTE_TEST
+    /* Select VP2 for layer CFG_DONE; match vendor immediate port mux.
+     * Eight unique layer IDs; layer0=eSmart0 (2), others disabled.
+     * No changes to other windows' enable registers or clocks. */
+    .word 0x600,0xd0000004,0x90000000
+    .word 0x604,0xffffffff,0x76543012
+#else
     .word 0x604,0xf,0x2
+#endif
     .word 0x608,0x300ffff,0x2007088
     .word 0x6e8,0xff000000,0x26000000
     .word 0x6f8,0xff,0x17
@@ -1942,6 +2012,42 @@ fb_regs:
     .word 0x1824,0xffffffff,0x77f0437
     .word 0x1828,0xffffffff,0x0
 fb_regs_end:
+#ifdef MIPI_FB_ROUTE_TEST
+.balign 4
+fb_snapshot:
+    mov x22, x30
+    adr x20, fb_snapshot_regs
+    adr x21, fb_snapshot_end
+fb_snapshot_loop:
+    ldr w25, [x20], #4
+    mov x0, x25
+    mov w1, #8
+    bl hex
+    adr x0, equals
+    bl puts
+    ldr w0, [x25]
+    mov w1, #8
+    bl hex
+    adr x0, newline
+    bl puts
+    cmp x20, x21
+    b.lo fb_snapshot_loop
+    ret x22
+.balign 4
+fb_snapshot_regs:
+    .word 0xfdd90000,0xfdd90008,0xfdd90060,0xfdd90068
+    .word 0xfdd90080,0xfdd90088,0xfdd90090,0xfdd90098,0xfdd900c0,0xfdd900c8,0xfdd900cc
+    .word 0xfdd90600,0xfdd90604,0xfdd90608,0xfdd906e8,0xfdd906f8
+    .word 0xfdd91800,0xfdd91804,0xfdd91808,0xfdd91810,0xfdd91814,0xfdd9181c
+    .word 0xfdd91820,0xfdd91824,0xfdd91828,0xfdd91830
+    .word 0xfdd97e04,0xfdd97f04,0xfde20020,0xfec20070
+fb_snapshot_end:
+fb_baseline: .asciz "[FB] BASELINE horizontal colorbar 2s\r\n"
+fb_before: .asciz "[FB] BEFORE overlay configuration\r\n"
+fb_active: .asciz "[FB] ACTIVE register snapshot\r\n"
+fb_final: .asciz "[FB] FINAL active register snapshot\r\n"
+.balign 4
+#endif
 fb_banner: .asciz "[FB] ESMART0 DDR framebuffer 1080x1920 at 10000000\r\n"
 fb_mem_ok: .asciz "[FB] CPU fill and cache clean PASS\r\n"
 fb_cfg_ok: .asciz "[FB] ESMART0 register readback PASS\r\n"
