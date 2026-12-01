@@ -359,7 +359,120 @@ probe_start:
 probe_finished:
     adr x0, probe_ok
     bl puts
+#ifdef MIPI_PLL_TEST
+    b phy_pll_test
+#else
     b pmu_after
+#endif
+#ifdef MIPI_PLL_TEST
+/* Isolated DCPHY0 PLL-only experiment, no lane enable or panel traffic.
+ * 24MHz * 2 * 80 / (1 * 4) = 960MHz, VCO 3840MHz.
+ * Vendor samsung_mipi_dcphy.c bias/PLL configuration and lock sequence. */
+phy_pll_test:
+    adr x0, pll_banner
+    bl puts
+    mov w23, #0x31
+    ldr w25, =0xfde2000c
+    ldr w0, [x25]
+    tbnz w0, #0, probe_refuse
+    mov w23, #0x32
+    ldr w25, =0xfd5e8000
+    ldr w0, [x25]
+    tbnz w0, #0, probe_refuse
+    mov w23, #0x33
+    ldr w29, =0xfeda0000
+    ldr w0, [x29, #0x100]
+    tbnz w0, #12, probe_refuse
+    ldr w0, [x29, #0x140]
+    tbnz w0, #0, probe_refuse
+    add x25, x29, #0x300
+    mov w26, #5
+30: ldr w0, [x25], #0x100
+    tbnz w0, #0, probe_refuse
+    subs w26, w26, #1
+    b.ne 30b
+    /* Assert PHY0 master reset (SRST_M_MIPI_DCPHY0, ID 786499). */
+    adr x0, pll_reset
+    bl puts
+    ldr w25, =0xfd7f0a10
+    ldr w0, =0x00080008
+    str w0, [x25]
+    dsb sy
+    ldr w1, [x25]
+    tbz w1, #3, pmu_timeout
+    adr x0, pll_cfg
+    bl puts
+    mov w0, #0x10
+    str w0, [x29]
+    mov w0, #0x110
+    str w0, [x29, #4]
+    mov w0, #0x3223
+    str w0, [x29, #8]
+    /* Keep unrelated fields; clear SSC and program integer PLL. */
+    ldr w0, [x29, #0x100]
+    ldr w1, =0x73f
+    bic w0, w0, w1
+    orr w0, w0, #1
+    orr w0, w0, #0x200
+    str w0, [x29, #0x100]
+    str wzr, [x29, #0x104]
+    ldr w0, [x29, #0x108]
+    bic w0, w0, #0x3ff
+    mov w1, #0x50
+    orr w0, w0, w1
+    str w0, [x29, #0x108]
+    ldr w0, [x29, #0x110]
+    bic w0, w0, #0x800
+    str w0, [x29, #0x110]
+    mov w0, #0x500
+    str w0, [x29, #0x114]
+    mov w0, #0xf000
+    str w0, [x29, #0x11c]
+    str w0, [x29, #0x120]
+    dsb sy
+    adr x0, pll_enable
+    bl puts
+    ldr w0, [x29, #0x100]
+    orr w0, w0, #0x1000
+    str w0, [x29, #0x100]
+    dsb sy
+    add x25, x29, #0x140
+    mov w26, #1
+    mov w28, #1
+    lsl x27, x27, #1
+    bl pmu_poll
+    lsr x27, x27, #1
+    mov w23, w0
+    cbnz w23, pll_lock_fail
+    adr x0, pll_ok
+    bl puts
+    b pll_disable
+pll_lock_fail:
+    adr x0, pll_bad
+    bl puts
+pll_disable:
+    /* Never leave PLL running after the diagnostic, keep lanes disabled. */
+    ldr w0, [x29, #0x100]
+    bic w0, w0, #0x1000
+    str w0, [x29, #0x100]
+    dsb sy
+    ldr w1, [x29, #0x100]
+    add x25, x29, #0x100
+    tbnz w1, #12, pmu_timeout
+    adr x0, pll_done
+    bl puts
+    /* Leave master reset asserted, as this is an isolated cold boot.
+     * No further PHY start, power-cycle after test. */
+    b pmu_after
+pll_banner: .asciz "[PHY-PLL] DCPHY0 isolated 960Mbps PLL test\r\n"
+pll_reset: .asciz "[PHY-PLL] MASTER reset assert\r\n"
+pll_cfg: .asciz "[PHY-PLL] BIAS and P=1 M=80 S=2 K=0\r\n"
+pll_enable: .asciz "[PHY-PLL] PLL enable, poll lock\r\n"
+pll_ok: .asciz "[PHY-PLL] LOCK PASS\r\n"
+pll_bad: .asciz "[PHY-PLL] LOCK TIMEOUT\r\n"
+pll_done: .asciz "[PHY-PLL] PLL disabled; master held in reset; lanes not enabled\r\n"
+.balign 4
+#endif
 probe_refuse:
     adr x0, probe_bad
     bl puts
