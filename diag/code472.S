@@ -1565,6 +1565,9 @@ vid_irq_loop:
 #ifdef MIPI_IPI_TEST
 .balign 4
 ipi_gpio_show:
+#ifdef MIPI_PWM_OUTPUT_TEST
+    b pwm_output_test
+#endif
 #ifdef MIPI_FB_TEST
     b fb_test
 #endif
@@ -2314,6 +2317,175 @@ fb_off: .asciz "[FB] region disabled; GPIO OFF\r\n"
 fb_off_bad: .asciz "[FB] region disable not confirmed; power cycle required\r\n"
 fb_refused: .asciz "[FB] cold preflight or memory check refused\r\n"
 fb_bad_msg: .asciz "[FB] FAIL "
+.balign 4
+#endif
+#ifdef MIPI_PWM_OUTPUT_TEST
+.balign 4
+/* Known-good horizontal colorbar, no framebuffer or firewall changes.
+ * PWM0 normal polarity at nominal xin24m / 600 = 40kHz.
+ * The counter readback is informational; verify the actual pad output. */
+pwm_output_test:
+    mov w0, #1
+    str w0, [x24, #0xe08]
+    ldr w0, =0x48004
+    str w0, [x24]
+    dsb sy
+    mov x25, x24
+    mov w26, #4
+    mov w28, #0
+    lsl x27, x27, #3
+    bl pmu_poll
+    lsr x27, x27, #3
+    cbnz w0, pwm_output_gpio_off
+    ldr w25, =0xfec20070
+    ldr w1, [x25]
+    tbz w1, #16, pwm_output_gpio_off
+    ldr w25, =0xfd5f8020
+    ldr w1, [x25]
+    tst w1, #0xf00
+    b.ne pwm_output_gpio_off
+    ldr w25, =0xfec20000
+    mov w0, #0x40004
+    str w0, [x25]
+    dsb sy
+    adr x0, pwm_output_baseline
+    bl puts
+    mov w23, #40
+pwm_output_baseline_hold:
+    mov x0, #50
+    bl pg_wait_ms
+    cbnz w0, pwm_output_gpio_off
+    subs w23, w23, #1
+    b.ne pwm_output_baseline_hold
+    ldr w25, =0xfec20000
+    mov w0, #0x40000
+    str w0, [x25]
+    dsb sy
+    ldr w25, =0xfd7f0804
+    ldr w0, =0x30000000
+    str w0, [x25]
+    dsb sy
+    ldr w1, [x25]
+    tst w1, #0x3000
+    b.ne pwm_output_gpio_off
+    ldr w25, =0xfd7f0a04
+    ldr w1, [x25]
+    tst w1, #0x3000
+    b.ne pwm_output_gpio_off
+    ldr w25, =0xfd8b000c
+    mov w7, #4
+pwm_output_check:
+    ldr w1, [x25]
+    tbnz w1, #0, pwm_output_gpio_off
+    add x25, x25, #0x10
+    subs w7, w7, #1
+    b.ne pwm_output_check
+    ldr w25, =0xfd7f0308
+    ldr w0, =0x06000400
+    str w0, [x25]
+    dsb sy
+    ldr w1, [x25]
+    and w1, w1, #0x600
+    cmp w1, #0x400
+    b.ne pwm_output_gpio_off
+    ldr w25, =0xfd8b0000
+    mov w0, #0x48
+    str w0, [x25, #0xc]
+    mov w0, #600
+    str w0, [x25, #4]
+    mov w0, #150
+    str w0, [x25, #8]
+    mov w0, #8
+    str w0, [x25, #0xc]
+    dsb sy
+    mov x0, #1
+    bl pg_wait_ms
+    cbnz w0, pwm_output_off
+    ldr w25, =0xfd8b0000
+    mov w0, #0xb
+    str w0, [x25, #0xc]
+    dsb sy
+    ldr w1, [x25, #0xc]
+    cmp w1, #0xb
+    b.ne pwm_output_off
+    ldr w1, [x25, #4]
+    cmp w1, #600
+    b.ne pwm_output_off
+    ldr w1, [x25, #8]
+    cmp w1, #150
+    b.ne pwm_output_off
+    /* Do not reject a zero counter: output is independently observable. */
+    ldr w16, [x25]
+    adr x0, pwm_output_counter
+    bl puts
+    mov w0, w16
+    mov w1, #8
+    bl hex
+    adr x0, newline
+    bl puts
+    ldr w25, =0xfd5f8020
+    mov w0, #0x0f000b00
+    str w0, [x25]
+    dsb sy
+    ldr w1, [x25]
+    and w1, w1, #0xf00
+    cmp w1, #0xb00
+    b.ne pwm_output_off
+    adr x0, pwm_output_25
+    bl puts
+    mov w23, #80
+pwm_output_hold25:
+    mov x0, #50
+    bl pg_wait_ms
+    cbnz w0, pwm_output_off
+    subs w23, w23, #1
+    b.ne pwm_output_hold25
+    ldr w25, =0xfd8b0000
+    mov w0, #0x4b
+    str w0, [x25, #0xc]
+    mov w0, #450
+    str w0, [x25, #8]
+    mov w0, #0xb
+    str w0, [x25, #0xc]
+    dsb sy
+    ldr w1, [x25, #8]
+    cmp w1, #450
+    b.ne pwm_output_off
+    adr x0, pwm_output_75
+    bl puts
+    mov w23, #80
+pwm_output_hold75:
+    mov x0, #50
+    bl pg_wait_ms
+    cbnz w0, pwm_output_off
+    subs w23, w23, #1
+    b.ne pwm_output_hold75
+    adr x0, pwm_output_done
+    bl puts
+pwm_output_off:
+    /* Disconnect peripheral output before disabling PWM. */
+    ldr w25, =0xfd5f8020
+    mov w0, #0x0f000000
+    str w0, [x25]
+    dsb sy
+    ldr w25, =0xfd8b000c
+    mov w0, #8
+    str w0, [x25]
+    dsb sy
+pwm_output_gpio_off:
+    ldr w25, =0xfec20000
+    mov w0, #0x40000
+    str w0, [x25]
+    dsb sy
+    adr x0, pwm_output_end
+    bl puts
+    b vid_stop
+pwm_output_baseline: .asciz "[PWM] GPIO full brightness 2s\r\n"
+pwm_output_counter: .asciz "[PWM] counter sample (informational) = "
+pwm_output_25: .asciz "[PWM] 40kHz nominal, 25 percent 4s\r\n"
+pwm_output_75: .asciz "[PWM] 40kHz nominal, 75 percent 4s\r\n"
+pwm_output_done: .asciz "[PWM] duty test completed; optical result required\r\n"
+pwm_output_end: .asciz "[PWM] backlight off requested\r\n"
 .balign 4
 #endif
 ipi_latched_msg: .asciz "[IPI] active VP2 colorbar latched\r\n"
