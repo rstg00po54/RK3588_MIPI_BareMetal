@@ -1361,7 +1361,8 @@ vid_gates:
      * bg_dly=54, prescan=54+540-1=593. */
     ldr w0, [x24, #0x6e8]
     and w0, w0, #0xffffff
-    orr w0, w0, #0x36000000
+    mov w1, #0x36000000
+    orr w0, w0, w1
     str w0, [x24, #0x6e8]
 #endif
     adr x20, vid_vop_regs
