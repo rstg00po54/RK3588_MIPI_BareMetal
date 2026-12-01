@@ -1729,8 +1729,7 @@ fb_test:
     ldr w1, [x25]
     cmp w1, #0x18
     b.ne fb_refuse
-    add x25, x24, #0x1800
-    add x25, x25, #0x10
+    ldr w25, =0xfdd91810
     mov w7, #4
 fb_regions_check:
     ldr w1, [x25]
@@ -1837,8 +1836,7 @@ fb_verify:
     bl pmu_poll
     lsr x27, x27, #3
     cbnz w0, fb_disable
-    add x25, x24, #0x1800
-    add x25, x25, #0x10
+    ldr w25, =0xfdd91810
     ldr w1, [x25]
     tbz w1, #0, fb_bad
     ldr w25, =0xfec20070
