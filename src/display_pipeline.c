@@ -81,7 +81,7 @@ int display_pipeline_start(struct display_pipeline *p,const struct display_board
  /* The board must provide correct RGB/polarity/GRF and clock configuration. */
  if(b->grf_rgb888(b->ctx,c->port))goto fail;
  rc=dsi2_host_start(&p->host,&b->host_io,&c->link,c->noncontinuous);
- if(rc)goto fail;
+ if(rc){if(rc==-4)p->phase|=HOST;goto fail;}
  p->phase|=HOST;
  p->phase|=PANEL;
  rc=-2;
