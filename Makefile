@@ -3,11 +3,11 @@ CC = $(CROSS_COMPILE)gcc
 HOSTCC ?= cc
 CFLAGS = -std=c11 -Wall -Wextra -Werror -ffreestanding -fno-builtin -O2 -Iinclude
 .PHONY: all clean test
-all: build/dsi_probe.o build/dsi2_core.o build/dcphy.o build/dcphy_tx.o build/dsi2_uboot_plan.o build/dsi2_host.o build/rk3588_display_platform.o build/vop2_video_plan.o build/esmart0.o build/display_pipeline.o build/display_mmio.o build/aarch64_runtime.o build/vop_pmu.o build/display_cru.o build/display_pll_grf.o
+all: build/dsi_probe.o build/dsi2_core.o build/dcphy.o build/dcphy_tx.o build/dsi2_uboot_plan.o build/dsi2_host.o build/rk3588_display_platform.o build/vop2_video_plan.o build/esmart0.o build/display_pipeline.o build/display_mmio.o build/aarch64_runtime.o build/vop_pmu.o build/display_cru.o build/display_pll_grf.o build/rk3588_board.o
 build/%.o: src/%.c $(wildcard include/*.h)
 	mkdir -p build
 	$(CC) $(CFLAGS) -c $< -o $@
-test: build/test_dsi2 build/test_dcphy build/test_dcphy_tx build/test_dsi2_uboot_plan build/test_dsi2_host build/test_display_platform build/test_vop2_video_plan build/test_esmart0 build/test_display_pipeline build/test_vop_pmu build/test_display_cru build/test_display_pll_grf
+test: build/test_dsi2 build/test_dcphy build/test_dcphy_tx build/test_dsi2_uboot_plan build/test_dsi2_host build/test_display_platform build/test_vop2_video_plan build/test_esmart0 build/test_display_pipeline build/test_vop_pmu build/test_display_cru build/test_display_pll_grf build/test_rk3588_board
 	./build/test_dsi2
 	./build/test_dcphy
 	./build/test_dcphy_tx
@@ -20,6 +20,7 @@ test: build/test_dsi2 build/test_dcphy build/test_dcphy_tx build/test_dsi2_uboot
 	./build/test_vop_pmu
 	./build/test_display_cru
 	./build/test_display_pll_grf
+	./build/test_rk3588_board
 build/test_dsi2: src/dsi2_core.c tests/test_dsi2.c include/rk3588_display.h include/dsi2_core.h
 	mkdir -p build
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -Iinclude src/dsi2_core.c tests/test_dsi2.c -o $@
@@ -54,6 +55,9 @@ build/test_display_cru: src/display_cru.c tests/test_display_cru.c include/displ
 	mkdir -p build
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -Iinclude $(filter %.c,$^) -o $@
 build/test_display_pll_grf: src/display_pll_grf.c tests/test_display_pll_grf.c $(wildcard include/*.h)
+	mkdir -p build
+	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -Iinclude $(filter %.c,$^) -o $@
+build/test_rk3588_board: $(filter-out src/aarch64_runtime.c,$(wildcard src/*.c)) tests/test_rk3588_board.c $(wildcard include/*.h)
 	mkdir -p build
 	$(HOSTCC) -std=c11 -Wall -Wextra -Werror -Iinclude $(filter %.c,$^) -o $@
 clean:
